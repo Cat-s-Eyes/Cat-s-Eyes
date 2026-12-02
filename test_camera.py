@@ -3,12 +3,15 @@
 # 이 파이는 모니터 없이 씁니다. 카메라 창(cv2.imshow)은 노트북에 뜨지 않습니다.
 #
 #   python3 test_camera.py
-#       runs/camera_test.jpg 한 장을 저장합니다.
-#       Cursor에서 이 파일을 열면 됩니다.
+#       1920x1080 한 장을 runs/camera_test.jpg 로 저장합니다.
+#   python3 test_camera.py --size 1920x1080 --count 5
+#       같은 크기로 5장. runs/shot_1920x1080_01.jpg ...
+#       사진, 미리보기, 녹화는 압축 없는 YUYV 1920x1080 입니다. 초당 5장입니다.
+#       2592x1944 사진은 --size 2592x1944 로 찍고, 그때는 초당 2장입니다.
 #       사진이라 Git 에는 올리지 않습니다 (runs/ 가 .gitignore 에 있음).
 #
 #   python3 test_camera.py --record
-#       videos/camera_날짜시간.mp4 로 녹화합니다. 멈추려면 Ctrl+C.
+#       videos/camera_날짜시간.mp4 로 1920x1080 녹화를 합니다. 멈추려면 Ctrl+C.
 #       길이를 정하려면 --seconds 20
 #       미리보기가 켜져 있으면 카메라를 같이 쓸 수 없으니 먼저 Ctrl+C 로 끄세요.
 #       영상은 Git 에 올리지 않습니다 (videos/ 가 .gitignore 에 있음).
@@ -39,9 +42,9 @@ PAGE = """<!doctype html>
 <style>
   body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
   p { margin: 12px; }
-  img { width: 100%; max-width: 640px; background: #000; }
+  img { width: 100%; background: #000; }
 </style>
-<p>USB 카메라. 멈추면 새로고침하고, 다 보면 파이에서 Ctrl+C 로 끄세요.</p>
+<p>USB 카메라 1920x1080. 멈추면 새로고침하고, 다 보면 파이에서 Ctrl+C 로 끄세요.</p>
 <img src="/stream" alt="camera">
 """.encode()
 
@@ -55,42 +58,63 @@ def require_ffmpeg():
 def ffmpeg_input(device):
     return [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-f", "v4l2", "-framerate", "5", "-video_size", "640x480",
+        "-f", "v4l2", "-input_format", "yuyv422",
+        "-framerate", "5", "-video_size", DEFAULT_SIZE,
         "-i", device,
     ]
 
 
-# 5fps로 약 3초. 카메라를 연 직후는 노출이 낮아 어둡다.
-STILL_FRAMES = 15
+# 이 카메라는 화질 조절이 없다. MJPEG 은 카메라 안에서 이미 압축된다.
+# YUYV 는 압축이 없고, 크기가 클수록 느리다. 노출이 올라올 때까지 약 8초를 받는다.
+YUYV_FPS = {
+    (2592, 1944): 2,
+    (2048, 1536): 2,
+    (1920, 1080): 5,
+    (1600, 1200): 5,
+    (1280, 960): 5,
+    (1280, 720): 10,
+    (1024, 768): 10,
+    (800, 600): 25,
+    (640, 480): 30,
+}
+DEFAULT_SIZE = "1920x1080"
 
 
-def capture_still(device, dest):
-    """노출이 맞춰진 뒤의 마지막 한 장을 dest 에 저장한다."""
+def parse_size(text):
+    parts = text.lower().split("x")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        raise SystemExit("크기는 2592x1944 처럼 적으세요.")
+    return int(parts[0]), int(parts[1])
+
+
+def capture_still(device, dest, size=DEFAULT_SIZE):
+    """압축 없는 YUYV 로 받아, 노출이 맞춰진 마지막 한 장을 고화질 JPEG 로 저장한다."""
     require_ffmpeg()
     if not Path(device).exists():
         raise SystemExit(f"{device} 가 없습니다. USB 카메라가 꽂혀 있는지 확인하세요.")
+    width, height = parse_size(size)
+    fps = YUYV_FPS.get((width, height), 2)
+    frames = max(8, fps * 8)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    pattern = dest.parent / "_cam_tmp_%02d.jpg"
-    for old in dest.parent.glob("_cam_tmp_*.jpg"):
-        old.unlink()
+    cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "v4l2", "-input_format", "yuyv422",
+        "-video_size", f"{width}x{height}", "-framerate", str(fps),
+        "-i", device,
+        "-frames:v", str(frames), "-update", "1",
+        "-pix_fmt", "yuvj422p", "-q:v", "1",
+        str(dest),
+    ]
     try:
-        proc = subprocess.run(
-            ffmpeg_input(device) + ["-frames:v", str(STILL_FRAMES), str(pattern)],
-            capture_output=True,
-            timeout=20,
-        )
+        proc = subprocess.run(cmd, capture_output=True, timeout=45)
     except subprocess.TimeoutExpired:
-        raise SystemExit("카메라가 20초 안에 사진을 주지 않았습니다. 미리보기가 켜져 있으면 끄고 다시 찍으세요.")
-    frames = sorted(dest.parent.glob("_cam_tmp_*.jpg"))
-    if proc.returncode != 0 or not frames:
+        raise SystemExit("카메라가 45초 안에 사진을 주지 않았습니다. 미리보기가 켜져 있으면 끄고 다시 찍으세요.")
+    if proc.returncode != 0 or not dest.is_file() or dest.stat().st_size == 0:
         detail = proc.stderr.decode(errors="replace").strip()
         if "Device or resource busy" in detail or "Device busy" in detail:
             detail = "카메라가 다른 프로그램에 잡혀 있습니다. 미리보기를 Ctrl+C 로 끈 뒤 다시 찍으세요."
         raise SystemExit(detail or "카메라에서 사진을 읽지 못했습니다.")
-    frames[-1].replace(dest)
-    for frame in frames[:-1]:
-        frame.unlink(missing_ok=True)
-    print(f"저장했습니다. Cursor에서 이 파일을 여세요:\n  {dest}")
+    print(f"저장했습니다. {width}x{height}\n  {dest}")
 
 
 def record(device, seconds):
@@ -102,18 +126,19 @@ def record(device, seconds):
     dest.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-f", "v4l2", "-framerate", "15", "-video_size", "640x480",
+        "-f", "v4l2", "-input_format", "yuyv422",
+        "-framerate", "5", "-video_size", DEFAULT_SIZE,
         "-i", device,
-        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p",
         "-an",
     ]
     if seconds:
         cmd += ["-t", str(seconds)]
     cmd.append(str(dest))
     if seconds:
-        print(f"{seconds}초 동안 녹화합니다.")
+        print(f"{seconds}초 동안 {DEFAULT_SIZE} 으로 녹화합니다.")
     else:
-        print("녹화합니다. 멈추려면 Ctrl+C")
+        print(f"{DEFAULT_SIZE} 으로 녹화합니다. 멈추려면 Ctrl+C")
     print(f"  {dest}")
     try:
         proc = subprocess.run(cmd)
@@ -144,7 +169,7 @@ class Preview:
 
     def _read(self):
         self.proc = subprocess.Popen(
-            ffmpeg_input(self.device) + ["-q:v", "8", "-f", "mjpeg", "pipe:1"],
+            ffmpeg_input(self.device) + ["-pix_fmt", "yuvj422p", "-q:v", "2", "-f", "mjpeg", "pipe:1"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -164,7 +189,7 @@ class Preview:
                     if start == -1 or end == -1 or end < start:
                         if start > 0:
                             buf = buf[start:]
-                        elif start == -1 and len(buf) > 200_000:
+                        elif start == -1 and len(buf) > 2_000_000:
                             buf = b""
                         break
                     frame = buf[start:end + 2]
@@ -265,6 +290,8 @@ def serve(preview, port):
 def main():
     parser = argparse.ArgumentParser(description="USB 카메라 확인")
     parser.add_argument("--device", default="/dev/video0")
+    parser.add_argument("--size", default=DEFAULT_SIZE, help="사진 크기. 예: 1920x1080")
+    parser.add_argument("--count", type=int, default=1, help="연속으로 찍을 장수")
     parser.add_argument("--preview", action="store_true", help="브라우저로 실시간 화면")
     parser.add_argument("--record", action="store_true", help="mp4로 녹화. Ctrl+C로 종료")
     parser.add_argument("--seconds", type=int, default=0, help="녹화 길이(초). 0이면 Ctrl+C까지")
@@ -281,15 +308,23 @@ def main():
             raise SystemExit(f"{args.device} 가 없습니다. USB 카메라가 꽂혀 있는지 확인하세요.")
         preview = Preview(args.device)
         preview.start()
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 10
         while preview.jpg is None and preview.error is None and time.monotonic() < deadline:
             time.sleep(0.1)
         if preview.jpg is None:
             preview.stop()
-            raise SystemExit(preview.error or "5초 안에 카메라 화면을 받지 못했습니다.")
+            raise SystemExit(preview.error or "10초 안에 카메라 화면을 받지 못했습니다.")
         serve(preview, args.port)
         return
-    capture_still(args.device, STILL)
+    if args.count < 1:
+        raise SystemExit("--count 는 1 이상이어야 합니다.")
+    width, height = parse_size(args.size)
+    if args.count == 1:
+        capture_still(args.device, STILL, args.size)
+        return
+    for number in range(1, args.count + 1):
+        dest = ROOT / "runs" / f"shot_{width}x{height}_{number:02d}.jpg"
+        capture_still(args.device, dest, args.size)
 
 
 if __name__ == "__main__":
