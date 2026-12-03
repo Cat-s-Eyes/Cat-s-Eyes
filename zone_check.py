@@ -7,6 +7,7 @@
 #   4. 고양이 박스마다 검사:  점수 0.4 이상?  →  가운데 점이 구역 안?  →  같은 자리에 강아지 점수가 더 높지 않음?
 #   5. 통과한 고양이가 있으면 그 구역에 "고양이 있음"
 #
+# 시험 사진: C:\Project\Cat_Care\images\home1~11.jpg (실제 카메라 자리, 2592×1944 4:3, Git 제외)
 # 결과 사진: C:\Project\Cat_Care\runs\zone_check\<사진>.jpg
 #   빨강 사각형 = 밥그릇 구역, 파랑 = 화장실 구역, 회색 = 잘라 낸 범위(여유 포함)
 #   초록 박스 = 고양이로 인정, 주황 = 탈락(이유 표시), 보라 = 강아지
@@ -18,7 +19,7 @@ from PIL import Image, ImageOps
 from ultralytics import YOLO
 
 BASE = Path(__file__).resolve().parent
-IMAGE_DIR = BASE / "CatCare_Image"
+IMAGE_DIR = BASE / "images"
 OUT = BASE / "runs" / "zone_check"
 MODEL = "yolo26n"
 CAT, DOG = 15, 16
@@ -27,14 +28,18 @@ CONF_MIN = 0.1      # 강아지와 비교하려고 낮은 점수 박스까지 �
 MARGIN = 0.15       # 구역을 자를 때 사방으로 붙이는 여유 비율
 SAME_SPOT = 0.5     # 고양이·강아지 박스가 이만큼 겹치면(IoU) 같은 자리로 봄
 
-# 구역: 사진 크기에 대한 비율 (x1, y1, x2, y2). 나중에는 DB zones 표에서 읽음
+# 구역: 사진 크기에 대한 비율 (x1, y1, x2, y2). images 사진을 보고 잡은 임시값 → 8단계부터 DB zones 표에서 읽음
 ZONES = {
-    "main": {"bowl": (0.33, 0.32, 0.515, 0.513), "litter": (0.65, 0.40, 0.80, 0.533)},   # house_main 각도
-    "far":  {"bowl": (0.32, 0.587, 0.53, 0.84),  "litter": (0.65, 0.667, 0.825, 0.88)},  # house7~9 각도
+    "bowl":   (0.22, 0.40, 0.45, 0.56),   # 책상 위 밥그릇
+    "litter": (0.63, 0.56, 0.77, 0.71),   # 흰 화장실
 }
-VIEW = {"house_main.jpg": "main", "house7.jpg": "far", "house8.jpg": "far", "house9.jpg": "far"}
 # 정답 (사진을 직접 보고 확인). None = 구역 밖
-TRUTH = {"house_main.jpg": None, "house7.jpg": "litter", "house8.jpg": "litter", "house9.jpg": None}
+TRUTH = {
+    "home1.jpg": "bowl", "home2.jpg": "bowl", "home3.jpg": "bowl",   # 책상 위에서 먹음 + 바닥에 강아지
+    "home4.jpg": None, "home5.jpg": None,                            # 강아지가 바닥 방석에 (고양이 없음)
+    "home6.jpg": "bowl", "home7.jpg": "bowl", "home8.jpg": "bowl", "home9.jpg": "bowl",   # 책상 위에서 먹음
+    "home10.jpg": None, "home11.jpg": None,                          # 고양이가 캣타워 꼭대기
+}
 COLOR = {"bowl": (0, 0, 255), "litter": (255, 0, 0)}   # BGR
 
 
@@ -130,10 +135,10 @@ if __name__ == "__main__":
     name_ko = {"bowl": "밥그릇", "litter": "화장실", None: "구역 밖"}
     rows, times = [], []
 
-    for name, view in VIEW.items():
+    for name in TRUTH:
         img = load_bgr(IMAGE_DIR / name)
         results = {}
-        for z, zone in ZONES[view].items():
+        for z, zone in ZONES.items():
             results[z] = (zone, check_zone(model, img, zone))
             times.append(results[z][1][3])
         cv2.imwrite(str(OUT / name), draw(img, results))
