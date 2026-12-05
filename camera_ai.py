@@ -12,7 +12,11 @@
 # 실행 예:  python camera_ai.py --source images
 #           python camera_ai.py --source videos/litter1.mp4
 #           python camera_ai.py --source 0
+#
+# 기록 파일: data/ai_log_<날짜>.csv (사진마다 한 줄 + 방문 끝 줄, Git 제외)
+#   9단계에서 영상 대신 이 파일로 화장실 끊김 허용·오인식·처리 시간을 확인
 import argparse
+import csv
 import re
 import time
 from datetime import datetime, timedelta
@@ -29,6 +33,7 @@ INTERVAL_S = 1.0             # 사진 간격(초). 끊김 허용(3초)보다 짧
 GAP_S = {"bowl": 3.0, "litter": 10.0}
 CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
+LOG_DIR = zc.BASE / "data"   # 기록 파일 폴더 (DB와 같은 곳, Git 제외)
 
 
 # ---------------- 7-A-1: 입력 읽기 ----------------
@@ -122,37 +127,86 @@ def judge(model, img, zones):
     return where, scores, (time.perf_counter() - t0) * 1000
 
 
+# ---------------- 7-A-4: 기록 파일 ----------------
+class DailyLog:
+    """data/ai_log_<날짜>.csv 에 한 줄씩. 날짜(사진 시각 기준)가 바뀌면 새 파일.
+    한 줄 쓸 때마다 바로 저장 → 파이가 갑자기 꺼져도 앞 기록은 남음. 오래된 파일은 지우지 않음"""
+    HEADER = ["time", "source", "where", "bowl_score", "litter_score", "ms", "event"]
+
+    def __init__(self, folder=LOG_DIR):
+        self.folder = Path(folder)
+        self.day = self.f = self.w = None
+
+    def _open(self, day):
+        self.close()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        path = self.folder / f"ai_log_{day}.csv"
+        new = not path.exists()
+        self.f = open(path, "a", newline="", encoding="utf-8")   # 다시 켜면 이어 씀
+        self.w = csv.writer(self.f)
+        if new:
+            self.w.writerow(self.HEADER)
+        self.day, self.path = day, path
+
+    def row(self, now, source="", where=None, scores=None, ms=None, event=""):
+        day = f"{now:%Y-%m-%d}"
+        if day != self.day:
+            self._open(day)
+        scores = scores or {}
+        place = (where or "out") if source else ""             # 사건 줄은 위치 칸 비움
+        self.w.writerow([now.isoformat(timespec="seconds"), source, place,
+                         f"{scores['bowl']:.2f}" if "bowl" in scores else "",
+                         f"{scores['litter']:.2f}" if "litter" in scores else "",
+                         f"{ms:.0f}" if ms is not None else "", event])
+        self.f.flush()
+
+    def close(self):
+        if self.f:
+            self.f.close()
+            self.f = None
+
+
 # ---------------- 7-A-3: 머문 시간 연결 ----------------
 NAME_KO = {"bowl": "밥그릇", "litter": "화장실", None: "구역 밖"}
 
 
-def on_visit(v, why=""):
+def visit_event(v):
+    """기록 파일 '사건' 칸: visit bowl 08:00:03~08:00:14 11s"""
+    return f"visit {v['zone']} {v['entered_at']:%H:%M:%S}~{v['left_at']:%H:%M:%S} {v['duration_s']:.0f}s"
+
+
+def on_visit(v, log, now, why=""):
     """방문 1개가 끝났을 때. 7-B에서 여기서 DB save_visit()을 부름"""
     print(f"   🐈 방문 끝{why}: {fmt(v)}")
+    log.row(now, event=visit_event(v) + (" (closed)" if why else ""))
 
 
-def run(source_frames, model, zones, gaps=GAP_S):
-    """사진마다 판정 → 머문 시간. 입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장.
+def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR):
+    """사진마다 판정 → 머문 시간 → 기록 파일. 입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장.
     돌려줌: 끝난 방문 목록"""
     tracker, visits, times = StayTracker(gaps), [], []
+    log, now = DailyLog(log_dir), None
     try:
         for img, now, name in source_frames:
             where, scores, ms = judge(model, img, zones)
             times.append(ms)
+            log.row(now, name, where, scores, ms)
             score_txt = " ".join(f"{z} {s:.2f}" for z, s in scores.items())
             warn = "  ⚠️ 3초 넘음" if ms > 3000 else ""
             print(f"{now:%H:%M:%S}  {name:24s} {NAME_KO[where]:6s} {score_txt:22s} {ms:5.0f} ms{warn}")
             for v in tracker.update(where, now):
-                on_visit(v)
+                on_visit(v, log, now)
                 visits.append(v)
     except KeyboardInterrupt:
         print("\n⏹️ Ctrl+C — 종료")
     finally:
         for v in tracker.close():                       # 안에 있던 방문은 마지막으로 본 시각까지 (계획서)
-            on_visit(v, " (종료 시 저장)")
+            on_visit(v, log, now, " (종료 시 저장)")
             visits.append(v)
+        log.close()
         if times:
             print(f"한 바퀴 판정 평균 {sum(times) / len(times):.0f} ms, 최대 {max(times):.0f} ms ({len(times)}장)")
+            print(f"기록 파일: {log.path}")
     return visits
 
 
