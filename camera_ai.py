@@ -119,16 +119,18 @@ def load_model():
 
 
 def judge(model, img, zones):
-    """사진 1장 → (위치, 구역별 고양이 점수, 처리 시간 ms)
-    위치 = 고양이로 인정된 구역 중 점수가 가장 높은 곳, 없으면 None (구역 밖)"""
+    """사진 1장 → (위치, 구역별 고양이 점수, 처리 시간 ms, details)
+    위치 = 고양이로 인정된 구역 중 점수가 가장 높은 곳, 없으면 None (구역 밖)
+    details = {구역: (구역 좌표, check_zone 결과)} → snapshot 그리기(zone_check.draw)에 그대로 씀 (7-C)"""
     t0 = time.perf_counter()
-    scores = {}
+    scores, details = {}, {}
     for z, zone in zones.items():
-        found = zc.check_zone(model, img, zone)[0]     # 점수 0.4 · 가운데 점 · 강아지 비교 (2단계)
-        if found is not None:
-            scores[z] = found
+        res = zc.check_zone(model, img, zone)          # 점수 0.4 · 가운데 점 · 강아지 비교 (2단계)
+        details[z] = (zone, res)                       # 고양이·강아지 박스까지 (다시 계산하지 않음)
+        if res[0] is not None:
+            scores[z] = res[0]
     where = max(scores, key=scores.get) if scores else None
-    return where, scores, (time.perf_counter() - t0) * 1000
+    return where, scores, (time.perf_counter() - t0) * 1000, details
 
 
 # ---------------- 7-A-4: 기록 파일 ----------------
@@ -222,7 +224,7 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None):
     log, now = DailyLog(log_dir), None
     try:
         for img, now, name in source_frames:
-            where, scores, ms = judge(model, img, zones)
+            where, scores, ms, details = judge(model, img, zones)   # details는 7-C-2에서 그리기에 씀
             times.append(ms)
             log.row(now, name, where, scores, ms)
             score_txt = " ".join(f"{z} {s:.2f}" for z, s in scores.items())
