@@ -36,6 +36,7 @@ INTERVAL_S = 1.0             # 사진 간격(초). 끊김 허용(3초)보다 짧
 # 화장실은 뚜껑 윗구멍으로 들어가는 형태라 안에 있는 동안 안 보임 → 길게 (계획서)
 # 90초: 대변 1분 내외 기준 (12-05). 9단계 기록 파일에서 litter 방문이 짧게 쪼개지면 늘림
 GAP_S = {"bowl": 3.0, "litter": 90.0}
+MAX_GAP_S = 3.0              # 사진 간격이 이보다 길면 경고 (계획서: 한 바퀴 3초 미만, 밥그릇 끊김 허용과 같음)
 CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
 CAM_FOURCC = None            # 사진 형식 ("MJPG" / "YUYV"). None = 카메라 기본. v4l2-ctl 결과 보고 정함
 CAM_WARMUP_S = 2.0           # 켠 직후 사진은 어둡고 색이 틀림 → 이 시간 동안 받은 사진은 버림 (예열)
@@ -215,7 +216,8 @@ def judge(model, img, zones):
 class DailyLog:
     """data/ai_log_<날짜>.csv 에 한 줄씩. 날짜(사진 시각 기준)가 바뀌면 새 파일.
     한 줄 쓸 때마다 바로 저장 → 파이가 갑자기 꺼져도 앞 기록은 남음. 오래된 파일은 지우지 않음"""
-    HEADER = ["time", "source", "where", "bowl_score", "litter_score", "ms", "event"]
+    # ms = 판정 시간, loop_ms = 처리 시간(판정~snapshot), gap_s = 이전 사진과의 간격 (7-D-3)
+    HEADER = ["time", "source", "where", "bowl_score", "litter_score", "ms", "event", "loop_ms", "gap_s"]
 
     def __init__(self, folder=LOG_DIR):
         self.folder = Path(folder)
@@ -224,7 +226,14 @@ class DailyLog:
     def _open(self, day):
         self.close()
         self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / f"ai_log_{day}.csv"
+        path, k = self.folder / f"ai_log_{day}.csv", 1
+        header = ",".join(self.HEADER)
+        while path.exists():                           # 칸이 다른 예전 파일이면 섞지 않고 _2, _3 … 로 따로
+            with open(path, encoding="utf-8") as old:
+                if old.readline().strip() == header:
+                    break
+            k += 1
+            path = self.folder / f"ai_log_{day}_{k}.csv"
         new = not path.exists()
         self.f = open(path, "a", newline="", encoding="utf-8")   # 다시 켜면 이어 씀
         self.w = csv.writer(self.f)
@@ -232,7 +241,7 @@ class DailyLog:
             self.w.writerow(self.HEADER)
         self.day, self.path = day, path
 
-    def row(self, now, source="", where=None, scores=None, ms=None, event=""):
+    def row(self, now, source="", where=None, scores=None, ms=None, event="", loop_ms=None, gap_s=None):
         day = f"{now:%Y-%m-%d}"
         if day != self.day:
             self._open(day)
@@ -241,7 +250,9 @@ class DailyLog:
         self.w.writerow([now.isoformat(timespec="seconds"), source, place,
                          f"{scores['bowl']:.2f}" if "bowl" in scores else "",
                          f"{scores['litter']:.2f}" if "litter" in scores else "",
-                         f"{ms:.0f}" if ms is not None else "", event])
+                         f"{ms:.0f}" if ms is not None else "", event,
+                         f"{loop_ms:.0f}" if loop_ms is not None else "",
+                         f"{gap_s:.1f}" if gap_s is not None else ""])
         self.f.flush()
 
     def close(self):
@@ -328,11 +339,14 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, sna
     tracker, visits, times = StayTracker(gaps), [], []
     log, now = DailyLog(log_dir), None
     last_snap, snap_ms = None, []
+    prev_now, loops, gap_list, slow_n = None, [], [], 0     # 7-D-3: 사진 간격·처리 시간
     try:
         for img, now, name in source_frames:
             if img is None:                            # 카메라 소식 (연결·경고·끊김) → 화면·기록 파일
                 print(f"   {'⚠️' if 'warn' in name or 'error' in name else '📷'} {name}")
                 log.row(now, event=name)
+                if name.startswith("camera_"):
+                    prev_now = None                    # 끊겼다 다시 연결된 뒤 첫 사진은 간격 경고에서 뺌
                 if name.startswith("camera_error"):    # 끊긴 동안에도 시간은 흐름 (7-D-2)
                     for v in tracker.update(None, now):    # 사진이 없으니 '안 보임' → 끊김 허용이 지나면 방문을 제때 끝냄
                         on_visit(v, log, now, conn)
@@ -340,12 +354,11 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, sna
                     if conn is not None:
                         check_alerts(conn, log, now)   # 밥 알림(밥 시각 ~ +10분)을 놓치지 않게
                 continue
+            t_loop = time.perf_counter()               # 7-D-3: 처리 시간 = 판정 ~ snapshot
+            gap = (now - prev_now).total_seconds() if prev_now else None   # 사진 간격 (진짜 기준, 계획서 3초)
+            prev_now = now
             where, scores, ms, details = judge(model, img, zones)   # details는 snapshot 그리기에 씀
             times.append(ms)
-            log.row(now, name, where, scores, ms)
-            score_txt = " ".join(f"{z} {s:.2f}" for z, s in scores.items())
-            warn = "  ⚠️ 3초 넘음" if ms > 3000 else ""
-            print(f"{now:%H:%M:%S}  {name:24s} {NAME_KO[where]:6s} {score_txt:22s} {ms:5.0f} ms{warn}")
             for v in tracker.update(where, now):
                 on_visit(v, log, now, conn)
                 visits.append(v)
@@ -358,6 +371,19 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, sna
                 except Exception as e:                 # 디스크·파일 잠금(윈도우) 등 → 멈추지 않고 다음 5초에 다시
                     print(f"   ⚠️ 사진 저장 실패: {e}")
                     log.row(now, event=f"snapshot_error {type(e).__name__}: {e}")
+            loop_ms = (time.perf_counter() - t_loop) * 1000
+            loops.append(loop_ms)
+            if gap is not None:
+                gap_list.append(gap)
+            slow = gap is not None and gap > MAX_GAP_S
+            slow_n += slow
+            # 사진 줄은 바퀴가 끝난 뒤에 씀 (처리 시간을 알아야 해서) → 그 바퀴의 방문·알림 줄이 바로 위에 옴
+            log.row(now, name, where, scores, ms, loop_ms=loop_ms, gap_s=gap)
+            score_txt = " ".join(f"{z} {s:.2f}" for z, s in scores.items())
+            gap_txt = f" · 간격 {gap:.1f}초" if gap is not None else ""
+            warn = f"  ⚠️ 사진 간격 {gap:.1f}초 ({MAX_GAP_S:g}초 넘음 → 밥그릇 방문이 쪼개질 수 있음)" if slow else ""
+            print(f"{now:%H:%M:%S}  {name:24s} {NAME_KO[where]:6s} {score_txt:22s} "
+                  f"판정 {ms:4.0f} ms · 처리 {loop_ms:4.0f} ms{gap_txt}{warn}")
     except KeyboardInterrupt:
         print("\n⏹️ Ctrl+C — 종료")
     finally:
@@ -366,7 +392,11 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, sna
             visits.append(v)
         log.close()
         if times:
-            print(f"한 바퀴 판정 평균 {sum(times) / len(times):.0f} ms, 최대 {max(times):.0f} ms ({len(times)}장)")
+            print(f"판정 평균 {sum(times) / len(times):.0f} ms, 최대 {max(times):.0f} ms ({len(times)}장)")
+            print(f"처리 평균 {sum(loops) / len(loops):.0f} ms, 최대 {max(loops):.0f} ms")
+            if gap_list:
+                print(f"사진 간격 평균 {sum(gap_list) / len(gap_list):.1f}초, 최대 {max(gap_list):.1f}초, "
+                      f"{MAX_GAP_S:g}초 넘음 {slow_n}번")
             print(f"기록 파일: {log.path}")
         if snap_ms:
             print(f"사진 저장 {len(snap_ms)}번, 평균 {sum(snap_ms) / len(snap_ms):.0f} ms → {snapshot}")
