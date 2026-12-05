@@ -24,16 +24,19 @@ from pathlib import Path
 
 import cv2
 
+import db
 import zone_check as zc
 from stay_tracker import StayTracker, fmt
 
 INTERVAL_S = 1.0             # 사진 간격(초). 끊김 허용(3초)보다 짧아야 함 → 1~2초
 # 끊김 허용(초): 마지막으로 본 뒤 이 시간 안에 다시 보이면 같은 방문 (계획서)
-# 화장실은 뚜껑이 닫혀 있어 안에 들어가면 안 보임 → 길게 (계획서). 10초는 임시값, 영상·9단계 기록 보고 조정
-GAP_S = {"bowl": 3.0, "litter": 10.0}
+# 화장실은 뚜껑 윗구멍으로 들어가는 형태라 안에 있는 동안 안 보임 → 길게 (계획서)
+# 90초: 대변 1분 내외 기준 (12-05). 9단계 기록 파일에서 litter 방문이 짧게 쪼개지면 늘림
+GAP_S = {"bowl": 3.0, "litter": 90.0}
 CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
 LOG_DIR = zc.BASE / "data"   # 기록 파일 폴더 (DB와 같은 곳, Git 제외)
+TEST_DB = LOG_DIR / "test_cat_care.db"   # 사진·영상 입력(가짜 시각)용. 진짜 DB는 db.DB_PATH
 
 
 # ---------------- 7-A-1: 입력 읽기 ----------------
@@ -210,11 +213,42 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR):
     return visits
 
 
+# ---------------- 7-B-1: DB 고르기 · 열기 · 닫기 ----------------
+def choose_db(source, db_arg=None):
+    """돌려줌: (DB 경로, 켤 때 비울지, 설명)
+    카메라 → 진짜 DB / 사진·영상(가짜 시각) → 시험 DB(켤 때마다 비움) / --db → 그 경로(안 비움)"""
+    if db_arg:
+        return Path(db_arg), False, "직접 지정"
+    if source.isdigit():
+        return Path(db.DB_PATH), False, "진짜 DB — 카메라 입력"
+    return TEST_DB, True, "시험용 — 사진·영상 입력, 켤 때마다 비움"
+
+
+def open_db(path, fresh=False):
+    """fresh=True면 파일을 지우고 새로 만든다 (시험 DB만. 진짜 DB는 절대 안 지움)"""
+    path = Path(path)
+    if fresh:
+        if path.resolve() == Path(db.DB_PATH).resolve():
+            raise SystemExit("진짜 DB는 비울 수 없음")
+        for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):   # WAL 보조 파일도 같이
+            p.unlink(missing_ok=True)
+    conn = db.connect(path)
+    db.init_db(conn)                                   # 표 6개 + 설정 기본값 (있으면 그대로) (계획서)
+    return conn
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="고양이 돌봄 — AI 판정 (B)")
     ap.add_argument("--source", default="0", help="카메라 번호 / 사진 폴더 / 영상 파일")
     ap.add_argument("--interval", type=float, default=INTERVAL_S, help="사진 간격(초)")
+    ap.add_argument("--db", help="DB 파일 경로 (안 적으면 입력에 따라 자동)")
     args = ap.parse_args()
 
-    zones = zc.ZONES                                   # 8단계부터 DB zones 표에서 읽음 (계획서)
-    run(frames(args.source, args.interval), load_model(), zones)
+    db_path, fresh, why = choose_db(args.source, args.db)
+    print(f"📁 DB: {db_path} ({why})")
+    conn = open_db(db_path, fresh)
+    try:
+        zones = zc.ZONES                               # 8단계부터 DB zones 표에서 읽음 (계획서)
+        run(frames(args.source, args.interval), load_model(), zones)   # 방문 저장은 run 안에서 끝냄
+    finally:
+        conn.close()                                   # 진행 중 방문을 저장한 다음에 닫음
