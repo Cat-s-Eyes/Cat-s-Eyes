@@ -26,6 +26,7 @@ import cv2
 
 import db
 import zone_check as zc
+from alerts import check_clean, check_meal
 from stay_tracker import StayTracker, fmt
 
 INTERVAL_S = 1.0             # 사진 간격(초). 끊김 허용(3초)보다 짧아야 함 → 1~2초
@@ -194,8 +195,28 @@ def on_visit(v, log, now, conn=None, why=""):
     log.row(now, event=event)
 
 
+# ---------------- 7-B-3: 알림 연결 ----------------
+ALERT_KO = {"meal": "밥 시간", "clean": "화장실 청소"}
+
+
+def check_alerts(conn, log, now):
+    """1초(한 바퀴)마다 밥·청소 알림 확인 → 조건이 맞으면 alerts 표에 한 줄 (5·6단계 함수, 중복 방지 포함).
+    DB가 잠겨 실패해도 멈추지 않음: db_error를 남기고 다음 바퀴에 다시 확인. 돌려줌: 만든 알림 종류 목록"""
+    made = []
+    for kind, check in (("meal", check_meal), ("clean", check_clean)):
+        try:
+            if check(conn, now):
+                made.append(kind)
+                print(f"   🔔 알림: {ALERT_KO[kind]} ({kind})")
+                log.row(now, event=f"alert {kind}")
+        except Exception as e:
+            print(f"   ⚠️ 알림 확인 실패 ({kind}): {e}")
+            log.row(now, event=f"db_error {type(e).__name__}: {e} | check_{kind}")
+    return made
+
+
 def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None):
-    """사진마다 판정 → 머문 시간 → 기록 파일 (+ conn이 있으면 DB 저장).
+    """사진마다 판정 → 머문 시간 → 기록 파일 (+ conn이 있으면 DB 저장·알림 확인).
     입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장. 돌려줌: 끝난 방문 목록"""
     tracker, visits, times = StayTracker(gaps), [], []
     log, now = DailyLog(log_dir), None
@@ -210,6 +231,8 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None):
             for v in tracker.update(where, now):
                 on_visit(v, log, now, conn)
                 visits.append(v)
+            if conn is not None:
+                check_alerts(conn, log, now)           # 방문 저장 다음에 (방금 끝난 화장실 방문까지 세고 판단)
     except KeyboardInterrupt:
         print("\n⏹️ Ctrl+C — 종료")
     finally:
