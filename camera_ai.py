@@ -37,6 +37,8 @@ INTERVAL_S = 1.0             # 사진 간격(초). 끊김 허용(3초)보다 짧
 # 90초: 대변 1분 내외 기준 (12-05). 9단계 기록 파일에서 litter 방문이 짧게 쪼개지면 늘림
 GAP_S = {"bowl": 3.0, "litter": 90.0}
 CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
+CAM_FOURCC = None            # 사진 형식 ("MJPG" / "YUYV"). None = 카메라 기본. v4l2-ctl 결과 보고 정함
+CAM_WARMUP_S = 2.0           # 켠 직후 사진은 어둡고 색이 틀림 → 이 시간 동안 받은 사진은 버림 (예열)
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
 LOG_DIR = zc.BASE / "data"   # 기록 파일 폴더 (DB와 같은 곳, Git 제외)
 TEST_DB = LOG_DIR / "test_cat_care.db"   # 사진·영상 입력(가짜 시각)용. 진짜 DB는 db.DB_PATH
@@ -54,20 +56,68 @@ def natural_key(path):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", path.name)]
 
 
-def from_camera(index, interval):
-    cap = cv2.VideoCapture(index)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_SIZE[0])
+class CameraError(Exception):
+    """카메라를 못 열거나 사진을 못 받음 (7-D-2에서 다시 시도)"""
+
+
+def is_4_3(w, h):
+    return abs(w / h - 4 / 3) < 0.01
+
+
+def open_camera(index):
+    """7-D-1: 열기 → 크기 요청 → 첫 사진으로 실제 크기 확인 → 예열.
+    돌려줌: (cap, 실제 크기, 알림 문구 목록). 4:3이 아니면 멈춤(12-05 결정 A: 구역이 어긋나 틀린 기록이 쌓임)"""
+    api = cv2.CAP_V4L2 if os.name == "posix" else cv2.CAP_ANY     # 파이(리눅스)는 V4L2로 (박이솔 님 test_camera와 같은 방식)
+    cap = cv2.VideoCapture(index, api)
+    if not cap.isOpened():
+        cap.release()
+        raise CameraError(f"카메라 {index}번을 열 수 없음 — 연결, 또는 다른 프로그램"
+                          "(웹 '사진 찍기' 버튼, test_camera 미리보기)이 쓰는 중인지 확인")
+    if CAM_FOURCC:
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*CAM_FOURCC))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_SIZE[0])  # 요청일 뿐, 카메라가 조용히 다른 크기를 줄 수 있음
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_SIZE[1])
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)            # 쌓인 옛 사진 대신 최신 사진을 받게
-    if not cap.isOpened():
-        raise SystemExit(f"카메라 {index}번을 열 수 없음 (다른 프로그램이 쓰는 중인지 확인)")
+
+    ok, img = cap.read()                           # 실제 크기는 받은 사진으로 확인
+    if not ok or img is None:
+        cap.release()
+        raise CameraError(f"카메라 {index}번에서 첫 사진을 못 받음")
+    h, w = img.shape[:2]
+    notes = [f"camera_ok {w}x{h} (요청 {CAM_SIZE[0]}x{CAM_SIZE[1]})"]
+    if not is_4_3(w, h):
+        cap.release()
+        raise SystemExit(f"⛔ 카메라가 {w}×{h}(4:3 아님)을 줌 → 구역이 어긋나서 멈춤. "
+                         f"카메라 설정을 {CAM_SIZE[0]}×{CAM_SIZE[1]}로 맞춰야 함")
+    if (w, h) != CAM_SIZE:
+        notes.append(f"camera_warn 요청보다 작은 {w}x{h} (4:3이라 구역은 맞음 / 인식은 조금 약해질 수 있음)")
+
+    t_end = time.monotonic() + CAM_WARMUP_S        # 예열: 밝기·색이 맞춰질 때까지 받은 사진은 버림
+    warm = 1
+    while time.monotonic() < t_end:
+        if not cap.read()[0]:
+            cap.release()
+            raise CameraError(f"카메라 {index}번 예열 중 사진을 못 받음")
+        warm += 1
+    notes[0] += f" 예열 {CAM_WARMUP_S:g}초 {warm}장 버림"      # 쉼표 없이 (CSV 칸이 나뉘지 않게)
+    return cap, (w, h), notes
+
+
+def from_camera(index, interval):
+    """카메라 사진을 interval초마다. 카메라 소식(연결·경고)은 사진 없이 (None, 시각, 문구)로 알림 → run()이 기록"""
+    try:
+        cap, size, notes = open_camera(index)
+    except CameraError as e:
+        raise SystemExit(f"⛔ {e}")                  # 다시 시도는 7-D-2
+    for note in notes:
+        yield None, datetime.now(), note
     try:
         n = 0
         while True:
             t0 = time.monotonic()
             ok, img = cap.read()
             if not ok:
-                raise SystemExit("카메라에서 사진을 못 받음")   # 다시 시도는 7-D
+                raise SystemExit("카메라에서 사진을 못 받음")   # 다시 시도는 7-D-2
             n += 1
             yield img, datetime.now(), f"cam{n}"
             # 다음 사진까지 남은 시간만 쉼 (판정에 걸린 시간 포함해서 간격 맞추기)
@@ -260,6 +310,10 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, sna
     last_snap, snap_ms = None, []
     try:
         for img, now, name in source_frames:
+            if img is None:                            # 카메라 소식 (연결·경고·끊김) → 화면·기록 파일에만
+                print(f"   {'⚠️' if 'warn' in name or 'error' in name else '📷'} {name}")
+                log.row(now, event=name)
+                continue
             where, scores, ms, details = judge(model, img, zones)   # details는 snapshot 그리기에 씀
             times.append(ms)
             log.row(now, name, where, scores, ms)
