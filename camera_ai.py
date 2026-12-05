@@ -178,15 +178,25 @@ def visit_event(v):
     return f"visit {v['zone']} {v['entered_at']:%H:%M:%S}~{v['left_at']:%H:%M:%S} {v['duration_s']:.0f}s"
 
 
-def on_visit(v, log, now, why=""):
-    """방문 1개가 끝났을 때. 7-B에서 여기서 DB save_visit()을 부름"""
-    print(f"   🐈 방문 끝{why}: {fmt(v)}")
-    log.row(now, event=visit_event(v) + (" (closed)" if why else ""))
+def on_visit(v, log, now, conn=None, why=""):
+    """방문 1개가 끝났을 때 → DB visits에 저장 (7-B-2) + 화면·기록 파일.
+    DB 저장이 실패해도 멈추지 않음: db_error를 남기고 계속 (방문 내용은 기록 파일에 남아 복구 가능)"""
+    event = visit_event(v) + (" (closed)" if why else "")
+    note = ""
+    if conn is not None:
+        try:
+            if db.save_visit(conn, v):                 # stay_seconds(20초) 이상이면 counted=1 (계획서)
+                event, note = event + " counted", " → 횟수 +1"
+        except Exception as e:                         # 잠김(5초 넘게 기다려도 안 풀림) 등
+            event = f"db_error {type(e).__name__}: {e} | {event}"
+            note = f"  ⚠️ DB 저장 실패: {e}"
+    print(f"   🐈 방문 끝{why}: {fmt(v)}{note}")
+    log.row(now, event=event)
 
 
-def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR):
-    """사진마다 판정 → 머문 시간 → 기록 파일. 입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장.
-    돌려줌: 끝난 방문 목록"""
+def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None):
+    """사진마다 판정 → 머문 시간 → 기록 파일 (+ conn이 있으면 DB 저장).
+    입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장. 돌려줌: 끝난 방문 목록"""
     tracker, visits, times = StayTracker(gaps), [], []
     log, now = DailyLog(log_dir), None
     try:
@@ -198,13 +208,13 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR):
             warn = "  ⚠️ 3초 넘음" if ms > 3000 else ""
             print(f"{now:%H:%M:%S}  {name:24s} {NAME_KO[where]:6s} {score_txt:22s} {ms:5.0f} ms{warn}")
             for v in tracker.update(where, now):
-                on_visit(v, log, now)
+                on_visit(v, log, now, conn)
                 visits.append(v)
     except KeyboardInterrupt:
         print("\n⏹️ Ctrl+C — 종료")
     finally:
         for v in tracker.close():                       # 안에 있던 방문은 마지막으로 본 시각까지 (계획서)
-            on_visit(v, log, now, " (종료 시 저장)")
+            on_visit(v, log, now, conn, " (종료 시 저장)")
             visits.append(v)
         log.close()
         if times:
@@ -249,6 +259,6 @@ if __name__ == "__main__":
     conn = open_db(db_path, fresh)
     try:
         zones = zc.ZONES                               # 8단계부터 DB zones 표에서 읽음 (계획서)
-        run(frames(args.source, args.interval), load_model(), zones)   # 방문 저장은 run 안에서 끝냄
+        run(frames(args.source, args.interval), load_model(), zones, conn=conn)   # 방문 저장은 run 안에서 끝냄
     finally:
         conn.close()                                   # 진행 중 방문을 저장한 다음에 닫음
