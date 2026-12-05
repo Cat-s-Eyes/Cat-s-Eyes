@@ -13,10 +13,12 @@
 #           python camera_ai.py --source videos/litter1.mp4
 #           python camera_ai.py --source 0
 #
+# 최근 사진: data/snapshot.jpg (카메라) / data/test_snapshot.jpg (사진·영상), 5초마다, 1296×972 (웹이 읽음)
 # 기록 파일: data/ai_log_<날짜>.csv (사진마다 한 줄 + 방문 끝 줄, Git 제외)
 #   9단계에서 영상 대신 이 파일로 화장실 끊김 허용·오인식·처리 시간을 확인
 import argparse
 import csv
+import os
 import re
 import time
 from datetime import datetime, timedelta
@@ -38,6 +40,12 @@ CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
 LOG_DIR = zc.BASE / "data"   # 기록 파일 폴더 (DB와 같은 곳, Git 제외)
 TEST_DB = LOG_DIR / "test_cat_care.db"   # 사진·영상 입력(가짜 시각)용. 진짜 DB는 db.DB_PATH
+# 웹이 보여 주는 최근 사진 (7-C, C안): 판정한 사진에 구역·박스를 그려 5초마다 저장 (계획서)
+SNAPSHOT = LOG_DIR / "snapshot.jpg"            # 카메라 입력 → 웹이 읽음
+TEST_SNAPSHOT = LOG_DIR / "test_snapshot.jpg"  # 사진·영상 입력 (웹에 시험 장면이 섞이지 않게)
+SNAPSHOT_EVERY_S = 5         # 저장 간격(초) (계획서)
+SNAPSHOT_SIZE = (1296, 972)  # 보여 주기용으로 반 크기 (4:3 그대로, 판정은 원본으로 함, 12-05 결정)
+SNAPSHOT_QUALITY = 90        # JPEG 품질
 
 
 # ---------------- 7-A-1: 입력 읽기 ----------------
@@ -217,14 +225,42 @@ def check_alerts(conn, log, now):
     return made
 
 
-def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None):
-    """사진마다 판정 → 머문 시간 → 기록 파일 (+ conn이 있으면 DB 저장·알림 확인).
+# ---------------- 7-C-2: snapshot 저장 ----------------
+def choose_snapshot(source):
+    """카메라 → snapshot.jpg (웹이 읽음) / 사진·영상 → test_snapshot.jpg (DB 나누는 규칙과 같음)"""
+    return (SNAPSHOT, "웹 화면용 — 카메라 입력") if source.isdigit() else (TEST_SNAPSHOT, "시험용 — 사진·영상 입력")
+
+
+def save_snapshot(img, details, where, now, path):
+    """그리기 → 시각·위치 글씨 → 1296×972로 줄이기 → 임시 파일 → os.replace로 바꿔치기 (계획서).
+    웹이 반쯤 쓰인 사진을 읽지 않게 함. 돌려줌: 걸린 시간 ms"""
+    t0 = time.perf_counter()
+    im = zc.draw(img, details)                         # 구역·고양이 박스·강아지 박스 (계획서, 2단계 그림과 같음)
+    im = cv2.resize(im, SNAPSHOT_SIZE, interpolation=cv2.INTER_AREA)   # 정확히 절반이라 빠름
+    text = f"{now:%Y-%m-%d %H:%M:%S}  {where or 'out'}"
+    cv2.rectangle(im, (0, 0), (430, 36), (0, 0, 0), -1)                # 글씨 바탕 (어느 장면에서도 읽히게)
+    cv2.putText(im, text, (8, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+    ok, buf = cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, SNAPSHOT_QUALITY])
+    if not ok:
+        raise RuntimeError("JPEG 변환 실패")
+    path = Path(path)
+    tmp = path.with_name(f"{path.stem}_tmp.jpg")       # snapshot_tmp.jpg (계획서)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_bytes(buf.tobytes())
+    os.replace(tmp, path)                              # 한 번에 바꿔치기 (계획서)
+    return (time.perf_counter() - t0) * 1000
+
+
+def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, snapshot=None):
+    """사진마다 판정 → 머문 시간 → 기록 파일 (+ conn이 있으면 DB 저장·알림 확인,
+    snapshot 경로가 있으면 5초마다 사진 저장).
     입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장. 돌려줌: 끝난 방문 목록"""
     tracker, visits, times = StayTracker(gaps), [], []
     log, now = DailyLog(log_dir), None
+    last_snap, snap_ms = None, []
     try:
         for img, now, name in source_frames:
-            where, scores, ms, details = judge(model, img, zones)   # details는 7-C-2에서 그리기에 씀
+            where, scores, ms, details = judge(model, img, zones)   # details는 snapshot 그리기에 씀
             times.append(ms)
             log.row(now, name, where, scores, ms)
             score_txt = " ".join(f"{z} {s:.2f}" for z, s in scores.items())
@@ -235,6 +271,13 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None):
                 visits.append(v)
             if conn is not None:
                 check_alerts(conn, log, now)           # 방문 저장 다음에 (방금 끝난 화장실 방문까지 세고 판단)
+            if snapshot and (last_snap is None or (now - last_snap).total_seconds() >= SNAPSHOT_EVERY_S):
+                last_snap = now                        # 첫 바퀴는 바로 저장 → 켜자마자 웹에 사진이 뜸
+                try:
+                    snap_ms.append(save_snapshot(img, details, where, now, snapshot))
+                except Exception as e:                 # 디스크·파일 잠금(윈도우) 등 → 멈추지 않고 다음 5초에 다시
+                    print(f"   ⚠️ 사진 저장 실패: {e}")
+                    log.row(now, event=f"snapshot_error {type(e).__name__}: {e}")
     except KeyboardInterrupt:
         print("\n⏹️ Ctrl+C — 종료")
     finally:
@@ -245,6 +288,8 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None):
         if times:
             print(f"한 바퀴 판정 평균 {sum(times) / len(times):.0f} ms, 최대 {max(times):.0f} ms ({len(times)}장)")
             print(f"기록 파일: {log.path}")
+        if snap_ms:
+            print(f"사진 저장 {len(snap_ms)}번, 평균 {sum(snap_ms) / len(snap_ms):.0f} ms → {snapshot}")
     return visits
 
 
@@ -281,9 +326,12 @@ if __name__ == "__main__":
 
     db_path, fresh, why = choose_db(args.source, args.db)
     print(f"📁 DB: {db_path} ({why})")
+    snap_path, snap_why = choose_snapshot(args.source)
+    print(f"🖼️ 사진: {snap_path} ({snap_why}, {SNAPSHOT_EVERY_S}초마다)")
     conn = open_db(db_path, fresh)
     try:
         zones = zc.ZONES                               # 8단계부터 DB zones 표에서 읽음 (계획서)
-        run(frames(args.source, args.interval), load_model(), zones, conn=conn)   # 방문 저장은 run 안에서 끝냄
+        run(frames(args.source, args.interval), load_model(), zones,
+            conn=conn, snapshot=snap_path)             # 방문 저장은 run 안에서 끝냄
     finally:
         conn.close()                                   # 진행 중 방문을 저장한 다음에 닫음
