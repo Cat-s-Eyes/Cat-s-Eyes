@@ -39,6 +39,7 @@ GAP_S = {"bowl": 3.0, "litter": 90.0}
 CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
 CAM_FOURCC = None            # 사진 형식 ("MJPG" / "YUYV"). None = 카메라 기본. v4l2-ctl 결과 보고 정함
 CAM_WARMUP_S = 2.0           # 켠 직후 사진은 어둡고 색이 틀림 → 이 시간 동안 받은 사진은 버림 (예열)
+CAM_RETRY_S = (2, 5, 10, 30) # 끊기면 기다렸다 다시 열기(초). 잠깐 끊김은 빨리, 오래 끊기면 마지막 값(30초)마다
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
 LOG_DIR = zc.BASE / "data"   # 기록 파일 폴더 (DB와 같은 곳, Git 제외)
 TEST_DB = LOG_DIR / "test_cat_care.db"   # 사진·영상 입력(가짜 시각)용. 진짜 DB는 db.DB_PATH
@@ -71,8 +72,8 @@ def open_camera(index):
     cap = cv2.VideoCapture(index, api)
     if not cap.isOpened():
         cap.release()
-        raise CameraError(f"카메라 {index}번을 열 수 없음 — 연결, 또는 다른 프로그램"
-                          "(웹 '사진 찍기' 버튼, test_camera 미리보기)이 쓰는 중인지 확인")
+        raise CameraError(f"카메라 {index}번을 열 수 없음 — 연결 또는 다른 프로그램"
+                          "(웹 '사진 찍기' 버튼·test_camera 미리보기)이 쓰는 중인지 확인")
     if CAM_FOURCC:
         cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*CAM_FOURCC))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_SIZE[0])  # 요청일 뿐, 카메라가 조용히 다른 크기를 줄 수 있음
@@ -104,26 +105,45 @@ def open_camera(index):
 
 
 def from_camera(index, interval):
-    """카메라 사진을 interval초마다. 카메라 소식(연결·경고)은 사진 없이 (None, 시각, 문구)로 알림 → run()이 기록"""
+    """카메라 사진을 interval초마다. 카메라 소식(연결·경고·끊김)은 사진 없이 (None, 시각, 문구)로 알림 → run()이 기록.
+    7-D-2: 열기·사진 받기에 실패하면 꺼지지 않고 CAM_RETRY_S 간격으로 끝까지 다시 시도 (12-05 결정 A).
+    다시 열었는데 4:3이 아니면 open_camera()가 멈춤 (설정 문제라 기다려도 안 고쳐짐)"""
+    cap, n, tries, lost_at = None, 0, 0, None
     try:
-        cap, size, notes = open_camera(index)
-    except CameraError as e:
-        raise SystemExit(f"⛔ {e}")                  # 다시 시도는 7-D-2
-    for note in notes:
-        yield None, datetime.now(), note
-    try:
-        n = 0
         while True:
+            if cap is None:                            # 열기 (처음, 또는 끊긴 뒤 다시)
+                try:
+                    cap, _, notes = open_camera(index)
+                except CameraError as e:
+                    wait = CAM_RETRY_S[min(tries, len(CAM_RETRY_S) - 1)]
+                    tries += 1
+                    lost_at = lost_at or datetime.now()
+                    yield None, datetime.now(), f"camera_error {e} → {wait:g}초 뒤 다시 시도 ({tries}번째)"
+                    time.sleep(wait)
+                    continue
+                if lost_at:
+                    notes[0] += f" · 다시 연결 (끊긴 시간 {(datetime.now() - lost_at).total_seconds():.0f}초)"
+                tries, lost_at = 0, None               # 다시 붙으면 기다리는 시간은 처음(2초)부터
+                for note in notes:
+                    yield None, datetime.now(), note
+
             t0 = time.monotonic()
             ok, img = cap.read()
-            if not ok:
-                raise SystemExit("카메라에서 사진을 못 받음")   # 다시 시도는 7-D-2
+            if not ok or img is None:                  # 잘 돌다가 끊김 → 닫고 다시 열기
+                cap.release()
+                cap = None
+                wait = CAM_RETRY_S[0]
+                tries, lost_at = 1, datetime.now()
+                yield None, lost_at, f"camera_error 사진을 못 받음 → {wait:g}초 뒤 다시 시도 (1번째)"
+                time.sleep(wait)
+                continue
             n += 1
             yield img, datetime.now(), f"cam{n}"
             # 다음 사진까지 남은 시간만 쉼 (판정에 걸린 시간 포함해서 간격 맞추기)
             time.sleep(max(0.0, interval - (time.monotonic() - t0)))
     finally:
-        cap.release()
+        if cap is not None:
+            cap.release()
 
 
 def from_folder(folder, interval, start):
@@ -310,9 +330,15 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, sna
     last_snap, snap_ms = None, []
     try:
         for img, now, name in source_frames:
-            if img is None:                            # 카메라 소식 (연결·경고·끊김) → 화면·기록 파일에만
+            if img is None:                            # 카메라 소식 (연결·경고·끊김) → 화면·기록 파일
                 print(f"   {'⚠️' if 'warn' in name or 'error' in name else '📷'} {name}")
                 log.row(now, event=name)
+                if name.startswith("camera_error"):    # 끊긴 동안에도 시간은 흐름 (7-D-2)
+                    for v in tracker.update(None, now):    # 사진이 없으니 '안 보임' → 끊김 허용이 지나면 방문을 제때 끝냄
+                        on_visit(v, log, now, conn)
+                        visits.append(v)
+                    if conn is not None:
+                        check_alerts(conn, log, now)   # 밥 알림(밥 시각 ~ +10분)을 놓치지 않게
                 continue
             where, scores, ms, details = judge(model, img, zones)   # details는 snapshot 그리기에 씀
             times.append(ms)
