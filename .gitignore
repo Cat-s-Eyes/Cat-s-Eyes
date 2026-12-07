@@ -12,6 +12,7 @@ videos/
 
 # YOLO 모델 파일과 결과 폴더 (자동 다운로드·생성됨)
 *.pt
+*_ncnn_model/
 models/
 runs/
 

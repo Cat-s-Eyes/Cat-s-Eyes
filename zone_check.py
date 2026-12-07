@@ -1,4 +1,4 @@
-# zone_check.py — 2단계: 구역 판정 (YOLO26n + 구역 자르기)
+# zone_check.py — 2단계: 구역 판정 (YOLO26n + 구역 자르기, 모델 형식은 NCNN)
 #
 # 사진 1장마다 아래 순서로 "고양이가 밥그릇 / 화장실 / 구역 밖 중 어디 있는지" 판정한다.
 #   1. 구역(0~1 비율)에 여유(MARGIN)를 붙여 잘라 낸다
@@ -22,6 +22,8 @@ BASE = Path(__file__).resolve().parent
 IMAGE_DIR = BASE / "images"
 OUT = BASE / "runs" / "zone_check"
 MODEL = "yolo26n"
+MODEL_PT = BASE / f"{MODEL}.pt"               # 원본 (PyTorch). NCNN으로 바꿀 때만 씀
+MODEL_NCNN = BASE / f"{MODEL}_ncnn_model"     # 판정에 쓰는 모델 (12-07 결정: 노트북·파이 모두 항상 NCNN)
 CAT, DOG = 15, 16
 CONF_CAT = 0.4      # 고양이로 인정할 최소 점수 (계획서 예시값)
 CONF_MIN = 0.1      # 강아지와 비교하려고 낮은 점수 박스까지 받아 둠
@@ -41,6 +43,15 @@ TRUTH = {
     "home10.jpg": None, "home11.jpg": None,                          # 고양이가 캣타워 꼭대기
 }
 COLOR = {"bowl": (0, 0, 255), "litter": (255, 0, 0)}   # BGR
+
+
+def load_model():
+    """판정 모델(NCNN)을 불러온다. 없으면 변환 방법을 알려 주고 멈춤.
+    NCNN: 라즈베리파이(ARM) CPU에서 PyTorch보다 약 2.4배 빠름 (12-07 파이 시험: 구역 하나 877 → 372 ms, 11/11 같음)"""
+    if not MODEL_NCNN.exists():
+        raise SystemExit(f"⛔ NCNN 모델이 없음: {MODEL_NCNN}\n"
+                         f"   먼저 한 번 실행:  yolo export model={MODEL}.pt format=ncnn imgsz=640")
+    return YOLO(str(MODEL_NCNN), task="detect")
 
 
 def load_bgr(path):
@@ -131,7 +142,7 @@ def draw(img, results):
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    model = YOLO(str(BASE / f"{MODEL}.pt"))
+    model = load_model()
     name_ko = {"bowl": "밥그릇", "litter": "화장실", None: "구역 밖"}
     rows, times = [], []
 
@@ -160,5 +171,5 @@ if __name__ == "__main__":
         ok = "맞음" if where == TRUTH[name] else "틀림"
         print(f"{name:16s}{name_ko[TRUTH[name]]:>8s}{name_ko[where]:>8s}  {ok}")
     n_ok = sum(w == TRUTH[n] for n, _, w in rows)
-    print(f"정답 {n_ok}/{len(rows)}장 · 구역 하나당 평균 {sum(times) / len(times):.0f} ms (노트북 CPU)")
+    print(f"정답 {n_ok}/{len(rows)}장 · 구역 하나당 평균 {sum(times) / len(times):.0f} ms (이 기기 CPU, NCNN)")
     print(f"결과 사진: {OUT}")

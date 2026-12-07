@@ -189,9 +189,9 @@ def frames(source, interval=INTERVAL_S, start=None):
 
 # ---------------- 7-A-2: 한 바퀴 판정 ----------------
 def load_model():
+    """NCNN 모델 (zone_check.load_model, 없으면 변환 방법을 알려 주고 멈춤) + 준비 운동"""
     import numpy as np
-    from ultralytics import YOLO
-    model = YOLO(str(zc.BASE / f"{zc.MODEL}.pt"))
+    model = zc.load_model()
     # 첫 판정은 준비 시간이 붙어 느림 → 빈 사진으로 한 번 미리 돌려 둠 (첫 사진 시각이 밀리지 않게)
     model.predict(np.zeros((640, 640, 3), np.uint8), imgsz=640, verbose=False)
     return model
@@ -332,12 +332,14 @@ def save_snapshot(img, details, where, now, path):
     return (time.perf_counter() - t0) * 1000
 
 
-def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, snapshot=None):
+def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, snapshot=None, notes=()):
     """사진마다 판정 → 머문 시간 → 기록 파일 (+ conn이 있으면 DB 저장·알림 확인,
     snapshot 경로가 있으면 5초마다 사진 저장).
     입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장. 돌려줌: 끝난 방문 목록"""
     tracker, visits, times = StayTracker(gaps), [], []
     log, now = DailyLog(log_dir), None
+    for note in notes:                                 # 켤 때 정보 (예: 쓰는 모델) → 기록 파일 맨 앞에
+        log.row(datetime.now(), event=note)
     last_snap, snap_ms = None, []
     prev_now, loops, gap_list, slow_n = None, [], [], 0     # 7-D-3: 사진 간격·처리 시간
     try:
@@ -438,10 +440,13 @@ if __name__ == "__main__":
     print(f"📁 DB: {db_path} ({why})")
     snap_path, snap_why = choose_snapshot(args.source)
     print(f"🖼️ 사진: {snap_path} ({snap_why}, {SNAPSHOT_EVERY_S}초마다)")
+    model = load_model()                               # NCNN이 없으면 여기서 변환 방법을 알려 주고 멈춤
+    print(f"🤖 모델: {zc.MODEL_NCNN.name} (NCNN)")
     conn = open_db(db_path, fresh)
     try:
         zones = zc.ZONES                               # 8단계부터 DB zones 표에서 읽음 (계획서)
-        run(frames(args.source, args.interval), load_model(), zones,
-            conn=conn, snapshot=snap_path)             # 방문 저장은 run 안에서 끝냄
+        run(frames(args.source, args.interval), model, zones,
+            conn=conn, snapshot=snap_path,             # 방문 저장은 run 안에서 끝냄
+            notes=[f"model {zc.MODEL_NCNN.name} (NCNN)"])
     finally:
         conn.close()                                   # 진행 중 방문을 저장한 다음에 닫음

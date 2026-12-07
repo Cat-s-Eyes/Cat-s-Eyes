@@ -115,10 +115,9 @@ def test_rules():
 
 # ---------------- ② 실제 사진을 시간 순서로 흉내 ----------------
 def test_photos():
-    from ultralytics import YOLO
     import zone_check as zc
 
-    model = YOLO(str(zc.BASE / f"{zc.MODEL}.pt"))
+    model = zc.load_model()                      # NCNN (zone_check와 같은 모델)
     where_of = {}
     for name in ("home4.jpg", "home1.jpg", "home6.jpg", "home10.jpg"):   # images 사진 (실제 카메라 자리)
         img = zc.load_bgr(zc.IMAGE_DIR / name)
