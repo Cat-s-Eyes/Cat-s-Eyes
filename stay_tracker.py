@@ -115,25 +115,26 @@ def test_rules():
 
 # ---------------- ② 실제 사진을 시간 순서로 흉내 ----------------
 def test_photos():
-    from ultralytics import YOLO
     import zone_check as zc
 
-    model = YOLO(str(zc.BASE / f"{zc.MODEL}.pt"))
+    model = zc.load_model()                      # NCNN (zone_check와 같은 모델)
     where_of = {}
-    for name in ("house9.jpg", "house7.jpg", "house8.jpg"):   # 같은 각도(far) 사진
+    for name in ("home4.jpg", "home1.jpg", "home6.jpg", "home10.jpg"):   # images 사진 (실제 카메라 자리)
         img = zc.load_bgr(zc.IMAGE_DIR / name)
         hits = {}
-        for z, zone in zc.ZONES[zc.VIEW[name]].items():
+        for z, zone in zc.ZONES.items():
             found = zc.check_zone(model, img, zone)[0]
             if found is not None:
                 hits[z] = found
         where_of[name] = max(hits, key=hits.get) if hits else None
         print(f"   {name}: {where_of[name] or '구역 밖'}")
 
-    # 1초에 1장: 밖 3장 → 화장실 6장 → 밖 2장(놓침) → 화장실 4장 → 밖 6장
-    seq = ["house9.jpg"] * 3 + ["house7.jpg"] * 6 + ["house9.jpg"] * 2 + ["house8.jpg"] * 4 + ["house9.jpg"] * 6
+    # 1초에 1장: 밖(강아지만) 3장 → 밥그릇 6장 → 밖 2장(놓침) → 밥그릇 4장 → 밖(캣타워) 6장
+    # 화장실 장면 사진이 아직 없어서 밥그릇 장면으로 흉내
+    seq = (["home4.jpg"] * 3 + ["home1.jpg"] * 6 + ["home4.jpg"] * 2
+           + ["home6.jpg"] * 4 + ["home10.jpg"] * 6)
     got = run([where_of[n] for n in seq], datetime(2026, 11, 19, 8, 0, 0))
-    print("   기대: litter 08:00:03 ~ 08:00:14, 11초 (중간 2초 놓침은 한 번으로)")
+    print("   기대: bowl 08:00:03 ~ 08:00:14, 11초 (중간 2초 놓침은 한 번으로)")
     for v in got:
         print(f"   결과: {fmt(v)}")
 

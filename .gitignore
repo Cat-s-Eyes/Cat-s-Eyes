@@ -12,8 +12,10 @@ videos/
 
 # YOLO 모델 파일과 결과 폴더 (자동 다운로드·생성됨)
 *.pt
+*_ncnn_model/
 models/
 runs/
 
 # 고양이 사진 (공개 저장소라 올리지 않음)
 CatCare_Image/
+images/
