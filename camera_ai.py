@@ -38,7 +38,7 @@ INTERVAL_S = 1.0             # 사진 간격(초). 끊김 허용(3초)보다 짧
 GAP_S = {"bowl": 3.0, "litter": 90.0}
 MAX_GAP_S = 3.0              # 사진 간격이 이보다 길면 경고 (계획서: 한 바퀴 3초 미만, 밥그릇 끊김 허용과 같음)
 CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
-CAM_FOURCC = None            # 사진 형식 ("MJPG" / "YUYV"). None = 카메라 기본. v4l2-ctl 결과 보고 정함
+CAM_FOURCC = "YUYV"          # 사진 형식: 압축 없는 YUYV (12-09, 팀원 시험: 카메라 MJPEG은 블록이 보임). None = 카메라 기본
 CAM_WARMUP_S = 2.0           # 켠 직후 사진은 어둡고 색이 틀림 → 이 시간 동안 받은 사진은 버림 (예열)
 CAM_RETRY_S = (2, 5, 10, 30) # 끊기면 기다렸다 다시 열기(초). 잠깐 끊김은 빨리, 오래 끊기면 마지막 값(30초)마다
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
@@ -60,6 +60,13 @@ def natural_key(path):
 
 class CameraError(Exception):
     """카메라를 못 열거나 사진을 못 받음 (7-D-2에서 다시 시도)"""
+
+
+def fourcc_name(cap):
+    """카메라가 실제로 보내는 형식 (예: YUYV, MJPG). 알 수 없으면 ?"""
+    code = int(cap.get(cv2.CAP_PROP_FOURCC))
+    name = "".join(chr((code >> 8 * i) & 0xFF) for i in range(4)).strip("\x00 ")
+    return name if name.isprintable() and name else "?"
 
 
 def is_4_3(w, h):
@@ -86,7 +93,10 @@ def open_camera(index):
         cap.release()
         raise CameraError(f"카메라 {index}번에서 첫 사진을 못 받음")
     h, w = img.shape[:2]
-    notes = [f"camera_ok {w}x{h} (요청 {CAM_SIZE[0]}x{CAM_SIZE[1]})"]
+    fmt_got = fourcc_name(cap)                     # 형식도 요청과 다를 수 있어서 실제 값을 남김 (9단계 확인용)
+    notes = [f"camera_ok {w}x{h} {fmt_got} (요청 {CAM_SIZE[0]}x{CAM_SIZE[1]} {CAM_FOURCC or '기본'})"]
+    if CAM_FOURCC and fmt_got not in (CAM_FOURCC, "?"):
+        notes.append(f"camera_warn 형식이 요청({CAM_FOURCC})과 다른 {fmt_got} (화질 확인 필요)")
     if not is_4_3(w, h):
         cap.release()
         raise SystemExit(f"⛔ 카메라가 {w}×{h}(4:3 아님)을 줌 → 구역이 어긋나서 멈춤. "
