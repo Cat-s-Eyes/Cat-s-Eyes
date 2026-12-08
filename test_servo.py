@@ -25,11 +25,18 @@ SERVOS = {
 LASER_PIN = 22
 
 # SG90 이 확실히 다르게 가는 폭. 기계 끝(500·2500)까지는 가지 않는다.
-SWEEP = (
+PAN_SWEEP = (
     (1500, "가운데"),
     (1000, "한쪽"),
     (2000, "반대쪽"),
     (1500, "가운데"),
+)
+# 상하는 펄스를 낮출수록 위다. 1500 은 바닥, 1200 도 아직 바닥이라 가운데를 700 으로 둔다.
+TILT_SWEEP = (
+    (700, "가운데"),
+    (1100, "아래"),
+    (600, "위"),
+    (700, "가운데"),
 )
 
 
@@ -54,11 +61,11 @@ class ServoLine:
         lgpio.gpiochip_close(self.handle)
 
 
-def move(name, pin):
+def move(name, pin, sweep):
     print(f"\n지금 {name} 입니다. GPIO{pin}, 물리 핀 {32 if pin == 12 else 33}")
     line = ServoLine(pin)
     try:
-        for micros, label in SWEEP:
+        for micros, label in sweep:
             print(f"  {label} ({micros}µs)")
             line.pulse(micros)
             time.sleep(1.0)
@@ -99,13 +106,14 @@ def main():
             print("\n종료합니다.")
         return
     order = ("pan", "tilt") if args.which == "both" else (args.which,)
+    sweeps = {"pan": PAN_SWEEP, "tilt": TILT_SWEEP}
     print("한 번에 하나만 움직입니다. 멈추려면 Ctrl+C")
     print("2초 뒤에 시작합니다.")
     try:
         time.sleep(2)
         for key in order:
             pin, name = SERVOS[key]
-            move(name, pin)
+            move(name, pin, sweeps[key])
         if args.which == "both":
             flash_laser()
     except KeyboardInterrupt:
