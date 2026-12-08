@@ -7,6 +7,7 @@
 #   meal_times "08:00,18:00" / clean_threshold "5" / stay_seconds "20"
 #   play_time "14:00" / play_minutes "5"
 # 구역 좌표는 사진 크기 대비 0~1. name 은 bowl, litter.
+# 구역 사진은 2592x1944. 1920x1080(16:9)과 비율이 달라 구역이 어긋난다.
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 from flask import Flask, abort, g, jsonify, render_template, request, send_file
 
 from db import clean_remaining, connect, count_litter, count_meals, get_routine, get_setting, init_db, set_setting
-from test_camera import capture_still
+from test_camera import ZONE_SIZE, capture_still
 
 ROOT = Path(__file__).resolve().parent
 SNAPSHOT = ROOT / "data" / "snapshot.jpg"
@@ -229,7 +230,7 @@ def snapshot():
 @app.post("/api/snapshot")
 def take_snapshot():
     try:
-        capture_still("/dev/video0", SNAPSHOT)
+        capture_still("/dev/video0", SNAPSHOT, ZONE_SIZE)
     except SystemExit as exc:
         message = exc.code if isinstance(exc.code, str) else "사진을 찍지 못했습니다."
         return jsonify({"error": message}), 503
