@@ -137,6 +137,13 @@ def clean_remaining(conn):
     return max(0, int(get_setting(conn, "clean_threshold")) - count_litter(conn))
 
 
+def get_zones(conn):
+    """웹에서 그린 구역 (zones 표) → {"bowl": (x1, y1, x2, y2), "litter": (...)}. 사진 크기 대비 0~1 (계획서)
+    저장은 web.py(하드웨어·웹)가 하고, camera_ai.py가 매 바퀴 읽어서 판정에 씀 (8단계)"""
+    rows = conn.execute("SELECT name, x1, y1, x2, y2 FROM zones").fetchall()
+    return {r["name"]: (r["x1"], r["y1"], r["x2"], r["y2"]) for r in rows}
+
+
 def get_routine(conn, day=None, min_seconds=ROUTINE_MIN_S):
     """그날 하루 루틴 목록 (웹 /api/routine 용). min_seconds 미만 방문은 빼고 돌려줌.
     전부 보려면 min_seconds=0"""

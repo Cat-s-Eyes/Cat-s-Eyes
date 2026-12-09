@@ -38,7 +38,7 @@ INTERVAL_S = 1.0             # 사진 간격(초). 끊김 허용(3초)보다 짧
 GAP_S = {"bowl": 3.0, "litter": 90.0}
 MAX_GAP_S = 3.0              # 사진 간격이 이보다 길면 경고 (계획서: 한 바퀴 3초 미만, 밥그릇 끊김 허용과 같음)
 CAM_SIZE = (2592, 1944)      # 카메라에 요청할 크기 (4:3, 12-03 결정)
-CAM_FOURCC = None            # 사진 형식 ("MJPG" / "YUYV"). None = 카메라 기본. v4l2-ctl 결과 보고 정함
+CAM_FOURCC = "YUYV"          # 사진 형식: 압축 없는 YUYV (12-09, 팀원 시험: 카메라 MJPEG은 블록이 보임). None = 카메라 기본
 CAM_WARMUP_S = 2.0           # 켠 직후 사진은 어둡고 색이 틀림 → 이 시간 동안 받은 사진은 버림 (예열)
 CAM_RETRY_S = (2, 5, 10, 30) # 끊기면 기다렸다 다시 열기(초). 잠깐 끊김은 빨리, 오래 끊기면 마지막 값(30초)마다
 PHOTO_EXT = {".jpg", ".jpeg", ".png"}
@@ -60,6 +60,13 @@ def natural_key(path):
 
 class CameraError(Exception):
     """카메라를 못 열거나 사진을 못 받음 (7-D-2에서 다시 시도)"""
+
+
+def fourcc_name(cap):
+    """카메라가 실제로 보내는 형식 (예: YUYV, MJPG). 알 수 없으면 ?"""
+    code = int(cap.get(cv2.CAP_PROP_FOURCC))
+    name = "".join(chr((code >> 8 * i) & 0xFF) for i in range(4)).strip("\x00 ")
+    return name if name.isprintable() and name else "?"
 
 
 def is_4_3(w, h):
@@ -86,7 +93,10 @@ def open_camera(index):
         cap.release()
         raise CameraError(f"카메라 {index}번에서 첫 사진을 못 받음")
     h, w = img.shape[:2]
-    notes = [f"camera_ok {w}x{h} (요청 {CAM_SIZE[0]}x{CAM_SIZE[1]})"]
+    fmt_got = fourcc_name(cap)                     # 형식도 요청과 다를 수 있어서 실제 값을 남김 (9단계 확인용)
+    notes = [f"camera_ok {w}x{h} {fmt_got} (요청 {CAM_SIZE[0]}x{CAM_SIZE[1]} {CAM_FOURCC or '기본'})"]
+    if CAM_FOURCC and fmt_got not in (CAM_FOURCC, "?"):
+        notes.append(f"camera_warn 형식이 요청({CAM_FOURCC})과 다른 {fmt_got} (화질 확인 필요)")
     if not is_4_3(w, h):
         cap.release()
         raise SystemExit(f"⛔ 카메라가 {w}×{h}(4:3 아님)을 줌 → 구역이 어긋나서 멈춤. "
@@ -332,14 +342,54 @@ def save_snapshot(img, details, where, now, path):
     return (time.perf_counter() - t0) * 1000
 
 
+# ---------------- 8단계: 구역을 DB에서 읽기 ----------------
+def zone_text(name, box):
+    """기록용: bowl (0.22, 0.40)~(0.45, 0.56)"""
+    return f"{name} ({box[0]:.2f}, {box[1]:.2f})~({box[2]:.2f}, {box[3]:.2f})"
+
+
+def read_zones(conn, default):
+    """웹에서 그린 구역(DB zones 표)을 읽는다 (계획서). 웹에서 아직 안 그린 구역은 기본값(default)을 씀 (12-09 결정 A).
+    돌려줌: (구역 dict, 기본값을 쓴 구역 이름 목록)"""
+    saved = db.get_zones(conn) if conn is not None else {}
+    zones, missing = {}, []
+    for name, box in default.items():                  # 판정하는 구역은 bowl·litter 두 개로 고정
+        if name in saved:
+            zones[name] = saved[name]
+        else:
+            zones[name], missing = box, missing + [name]
+    return zones, missing
+
+
+def update_zones(conn, default, current, missing, log, now):
+    """매 바퀴: DB에서 구역을 다시 읽고, 바뀌었으면 화면·기록 파일에 남긴다.
+    DB가 잠겨 못 읽으면 직전 구역 그대로 (멈추지 않음). 돌려줌: (구역, 기본값 쓴 구역 목록)"""
+    try:
+        zones, now_missing = read_zones(conn, default)
+    except Exception as e:
+        log.row(now, event=f"db_error {type(e).__name__}: {e} | read_zones (직전 구역 사용)")
+        return (current or default), missing          # 처음부터 못 읽으면 기본값
+    for name, box in zones.items():
+        if current is None or current.get(name) != box:
+            src = "기본값" if name in now_missing else "웹"
+            print(f"   🗺️ 구역 ({src}): {zone_text(name, box)}")
+            log.row(now, event=f"zones_{'start' if current is None else 'changed'} {zone_text(name, box)} {src}")
+    if now_missing and (current is None or now_missing != missing):
+        print(f"   ⚠️ 웹에서 아직 안 그린 구역: {', '.join(now_missing)} → 기본값 사용. 웹 '구역 설정'에서 그려 주세요")
+        log.row(now, event=f"zones_warn 웹에서 안 그린 구역 {' '.join(now_missing)} → 기본값")
+    return zones, now_missing
+
+
 def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, snapshot=None, notes=()):
     """사진마다 판정 → 머문 시간 → 기록 파일 (+ conn이 있으면 DB 저장·알림 확인,
     snapshot 경로가 있으면 5초마다 사진 저장).
+    zones: 기본 구역. conn이 있으면 매 바퀴 DB에서 웹 구역을 읽어 쓰고, 없는 구역만 기본값 (8단계).
     입력이 끝나거나 Ctrl+C로 끄면 진행 중 방문도 저장. 돌려줌: 끝난 방문 목록"""
     tracker, visits, times = StayTracker(gaps), [], []
     log, now = DailyLog(log_dir), None
     for note in notes:                                 # 켤 때 정보 (예: 쓰는 모델) → 기록 파일 맨 앞에
         log.row(datetime.now(), event=note)
+    default_zones, cur_zones, missing = zones, (None if conn is not None else zones), []
     last_snap, snap_ms = None, []
     prev_now, loops, gap_list, slow_n = None, [], [], 0     # 7-D-3: 사진 간격·처리 시간
     try:
@@ -359,7 +409,9 @@ def run(source_frames, model, zones, gaps=GAP_S, log_dir=LOG_DIR, conn=None, sna
             t_loop = time.perf_counter()               # 7-D-3: 처리 시간 = 판정 ~ snapshot
             gap = (now - prev_now).total_seconds() if prev_now else None   # 사진 간격 (진짜 기준, 계획서 3초)
             prev_now = now
-            where, scores, ms, details = judge(model, img, zones)   # details는 snapshot 그리기에 씀
+            if conn is not None:                       # 8단계: 웹에서 바꾼 구역을 1초 안에 반영
+                cur_zones, missing = update_zones(conn, default_zones, cur_zones, missing, log, now)
+            where, scores, ms, details = judge(model, img, cur_zones)   # details는 snapshot 그리기에 씀
             times.append(ms)
             for v in tracker.update(where, now):
                 on_visit(v, log, now, conn)
@@ -444,7 +496,7 @@ if __name__ == "__main__":
     print(f"🤖 모델: {zc.MODEL_NCNN.name} (NCNN)")
     conn = open_db(db_path, fresh)
     try:
-        zones = zc.ZONES                               # 8단계부터 DB zones 표에서 읽음 (계획서)
+        zones = zc.ZONES                               # 기본 구역. 실제로는 run()이 매 바퀴 DB(웹에서 그린 구역)를 읽음 (계획서)
         run(frames(args.source, args.interval), model, zones,
             conn=conn, snapshot=snap_path,             # 방문 저장은 run 안에서 끝냄
             notes=[f"model {zc.MODEL_NCNN.name} (NCNN)"])
