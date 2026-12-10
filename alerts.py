@@ -3,7 +3,7 @@
 #   - check_meal(conn, now)  : 밥 시간이면 'meal' 알림 한 줄 (5단계)
 #   - check_clean(conn, now) : 마지막 청소 뒤 화장실 횟수가 기준 이상이면 'clean' 알림 한 줄 (6단계)
 #
-# camera_ai.py가 사진을 처리할 때마다 한 번씩 부른다.
+# camera_ai.py(사진마다)와 device.py(1초마다)가 둘 다 부른다 → 동시에 불러도 알림은 한 줄 (insert_once, 12-10)
 # 알림을 끄고 cleanings에 청소 기록을 넣는 것은 A(device.py) → 그 뒤로 화장실 횟수는 0부터 다시 셈
 from datetime import datetime, timedelta
 
@@ -25,6 +25,26 @@ def meal_slots(conn, now):
     return slots
 
 
+def insert_once(conn, kind, now, made_sql, params=()):
+    """made_sql(이미 만든 알림 찾기)에 걸리는 줄이 없을 때만 kind 알림 한 줄. 넣었으면 True.
+    camera_ai.py와 device.py가 둘 다 매초 부름 (12-10 C안) → '확인'과 '넣기' 사이에 다른 프로그램이
+    끼어들면 알림이 2줄 생김. 그래서 쓰기 자물쇠(BEGIN IMMEDIATE)를 먼저 잡고 확인 → 넣기 → 풀기.
+    자물쇠는 한 번에 한 프로그램만 잡고, 다른 쪽은 connect(timeout=5) 안에서 잠깐 기다렸다가 확인함"""
+    if conn.execute(made_sql, params).fetchone():
+        return False                                  # 이미 있음 → 자물쇠 없이 바로 끝 (평소 대부분)
+    conn.execute("BEGIN IMMEDIATE")                   # 쓰기 자물쇠 먼저
+    try:
+        if conn.execute(made_sql, params).fetchone():   # 기다리는 동안 다른 프로그램이 만들었으면 안 넣음
+            conn.rollback()
+            return False
+        conn.execute("INSERT INTO alerts (type, created_at, acked_at) VALUES (?, ?, NULL)", (kind, iso(now)))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def check_meal(conn, now=None):
     """지금이 밥 시각 ~ +10분 사이이고, 그 시각 이후 만든 meal 알림이 없으면 한 줄 넣는다.
     알림을 만들었으면 True."""
@@ -32,12 +52,9 @@ def check_meal(conn, now=None):
     for slot in meal_slots(conn, now):
         if not (slot <= now < slot + MEAL_WINDOW):
             continue
-        made = conn.execute("SELECT 1 FROM alerts WHERE type = 'meal' AND created_at >= ? LIMIT 1",
-                            (iso(slot),)).fetchone()
-        if made:
-            continue                                  # 이번 밥 시각 알림은 이미 만듦
-        _write(conn, "INSERT INTO alerts (type, created_at, acked_at) VALUES ('meal', ?, NULL)", (iso(now),))
-        return True
+        if insert_once(conn, "meal", now,             # 이번 밥 시각 알림을 이미 만들었으면 안 넣음
+                       "SELECT 1 FROM alerts WHERE type = 'meal' AND created_at >= ? LIMIT 1", (iso(slot),)):
+            return True
     return False
 
 
@@ -47,12 +64,9 @@ def check_clean(conn, now=None):
     now = now or datetime.now()
     if count_litter(conn) < int(get_setting(conn, "clean_threshold")):
         return False
-    made = conn.execute("SELECT 1 FROM alerts WHERE type = 'clean' "
-                        "AND created_at > COALESCE((SELECT MAX(cleaned_at) FROM cleanings), '') LIMIT 1").fetchone()
-    if made:
-        return False                                  # 이번 청소 주기의 알림은 이미 만듦
-    _write(conn, "INSERT INTO alerts (type, created_at, acked_at) VALUES ('clean', ?, NULL)", (iso(now),))
-    return True
+    return insert_once(conn, "clean", now,            # 이번 청소 주기의 알림을 이미 만들었으면 안 넣음
+                       "SELECT 1 FROM alerts WHERE type = 'clean' "
+                       "AND created_at > COALESCE((SELECT MAX(cleaned_at) FROM cleanings), '') LIMIT 1")
 
 
 # ---------------- 시험 (임시 DB 사용, data\cat_care.db는 건드리지 않음) ----------------
