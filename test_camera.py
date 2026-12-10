@@ -120,7 +120,11 @@ def capture_still(device, dest, size=DEFAULT_SIZE):
     if proc.returncode != 0 or not dest.is_file() or dest.stat().st_size == 0:
         detail = proc.stderr.decode(errors="replace").strip()
         if "Device or resource busy" in detail or "Device busy" in detail:
-            detail = "카메라가 다른 프로그램에 잡혀 있습니다. 미리보기를 Ctrl+C 로 끈 뒤 다시 찍으세요."
+            detail = (
+                "카메라를 다른 프로그램이 쓰고 있습니다. "
+                "camera_ai.py가 켜져 있으면 사진이 5초마다 저장되니 새로고침만 하세요. "
+                "미리보기가 켜져 있으면 Ctrl+C로 끄세요."
+            )
         raise SystemExit(detail or "카메라에서 사진을 읽지 못했습니다.")
     print(f"저장했습니다. {width}x{height}\n  {dest}")
 
