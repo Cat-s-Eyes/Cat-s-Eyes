@@ -1,4 +1,10 @@
-# AI·기록 파트 라이브러리 — 노트북·파이에서 시험한 버전 그대로 고정 (12-06, 12-07 ncnn 추가)
+# 고양이 돌봄 시스템 라이브러리 — 노트북·파이에서 쓰는 버전 그대로 고정
+#   (12-06 AI, 12-07 ncnn 추가, 12-10 웹 flask 추가)
+#
+# 파이 시스템(apt)으로 먼저 깔 것 — pip로 깔지 않음 (doc/실행 안내.md 2장):
+#   sudo apt install python3-gpiozero python3-smbus ffmpeg fonts-nanum tmux
+#   → 가상환경이 이것들을 보려면 --system-site-packages 로 만들어야 함
+#     (.venv/pyvenv.cfg 의 include-system-site-packages = true)
 #
 # 설치 순서 (가상환경을 켠 상태에서):
 #   ① 라즈베리파이만: CPU 전용 torch 먼저
@@ -8,8 +14,12 @@
 #   ③ 판정 모델(NCNN) 만들기, 한 번만:  yolo export model=yolo26n.pt format=ncnn imgsz=640
 #
 # torch·torchvision은 적지 않음 → ①로 설치 (노트북은 ultralytics가 알아서 받음)
-# 하드웨어·웹 파트(flask, gpiozero 등)는 8단계에서 합칠 때 추가
 # sqlite3, csv, datetime 등은 파이썬 기본이라 적지 않음
+
+# 웹 (web.py) — 팀원 파이 .venv 버전 (12-10 확인)
+flask==3.1.3
+
+# AI·기록 (camera_ai.py 등)
 ultralytics==8.4.215
 opencv-python==5.0.0.93
 numpy==2.5.5
