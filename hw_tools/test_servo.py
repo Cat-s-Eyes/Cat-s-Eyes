@@ -9,10 +9,10 @@
 #
 # 기본은 좌우, 상하, 레이저 순서로 확인한다. 동시에 두 서보를 돌리지는 않는다.
 #
-#   python3 test_servo.py           좌우, 상하, 레이저
-#   python3 test_servo.py pan       좌우만
-#   python3 test_servo.py tilt      상하만
-#   python3 test_servo.py laser     레이저만 잠깐 켜고 끄기
+#   python3 hw_tools/test_servo.py           좌우, 상하, 레이저
+#   python3 hw_tools/test_servo.py pan       좌우만
+#   python3 hw_tools/test_servo.py tilt      상하만
+#   python3 hw_tools/test_servo.py laser     레이저만 잠깐 켜고 끄기
 import argparse
 import time
 

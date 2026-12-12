@@ -6,8 +6,8 @@
 #   ⑥ 아슬아슬한 판정   ⑦ 알림·오류 (+ --db 를 주면 DB alerts 표도)
 #
 # 실행 예:
-#   python analyze_log.py data/ai_log_2026-12-10.csv
-#   python analyze_log.py "data/ai_log_*.csv" --db data/cat_care.db --md runs/분석.md
+#   python ai_tools/analyze_log.py data/ai_log_2026-12-10.csv
+#   python ai_tools/analyze_log.py "data/ai_log_*.csv" --db data/cat_care.db --md runs/분석.md
 #
 # CSV·DB·결과 파일은 data/, runs/ 에 두면 Git에 안 올라감 (공개 저장소)
 import argparse

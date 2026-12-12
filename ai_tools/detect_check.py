@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent.parent
 IMAGE_DIR = BASE / "CatCare_Image"
 RUNS_DIR = BASE / "runs" / "detect_check"
 MODELS = ["yolo11n", "yolo26n", "yolo11s"]

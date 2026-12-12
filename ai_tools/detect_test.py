@@ -3,7 +3,7 @@ from pathlib import Path
 
 from ultralytics import YOLO
 
-BASE = Path(__file__).resolve().parent      # 이 파일이 있는 폴더 = C:\Project\Cat_Care
+BASE = Path(__file__).resolve().parent.parent      # 이 파일 한 칸 위 폴더 = C:\Project\Cat_Care
 IMAGE_DIR = BASE / "CatCare_Image"          # 시험용 사진 폴더
 RUNS_DIR = BASE / "runs"                    # 결과 저장 폴더 (노트북 전체 YOLO 설정과 상관없이 여기로)
 CAT = 15                                    # COCO 데이터셋의 cat 번호 (계획서)

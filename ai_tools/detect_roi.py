@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageOps
 from ultralytics import YOLO
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent.parent
 IMAGE_DIR = BASE / "CatCare_Image"
 OUT = BASE / "runs" / "detect_roi"
 MODELS = ["yolo11n", "yolo26n", "yolo11s"]
