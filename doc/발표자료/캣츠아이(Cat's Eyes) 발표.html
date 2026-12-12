@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>캣츠아이 (Cat's Eyes) 발표</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root{
+    --bg:#f4efe8; --card:#fffdf9; --ink:#1f2328; --sub:#5d6670; --line:#e3dcd2;
+    --teal:#1f6f6b; --teal-soft:#e2efed; --orange:#e2702a; --orange-soft:#fbe9dc;
+    --blue:#3b6ea5; --blue-soft:#e3ecf6; --dark:#173a40;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#1b1e22;overflow:hidden}
+  body{font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:var(--ink);
+       -webkit-font-smoothing:antialiased;word-break:keep-all}
+
+  /* 1600x900 고정 화면을 창 크기에 맞춰 축소·확대 */
+  #stage{position:absolute;left:50%;top:50%;width:1600px;height:900px;transform-origin:center center}
+  .slide{position:absolute;inset:0;background:var(--bg);padding:70px 90px 80px;
+         opacity:0;visibility:hidden;transition:opacity .5s ease,visibility .5s}
+  .slide.active{opacity:1;visibility:visible}
+
+  /* 등장 애니메이션: 아래에서 살짝 올라오며 나타남, --i 순서대로 */
+  .r{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease;
+     transition-delay:calc(var(--i,0) * 110ms + 150ms)}
+  .slide.active .r{opacity:1;transform:none}
+  .r.fade{transform:none}
+  .r.zoom{transform:scale(.97)}
+  .slide.active .r.zoom{transform:none}
+
+  /* 머리글 */
+  .head{display:flex;align-items:baseline;gap:22px;margin-bottom:34px}
+  .num{font-size:22px;font-weight:700;color:var(--teal);background:var(--teal-soft);
+       border-radius:10px;padding:4px 14px;letter-spacing:.5px}
+  h2{font-size:46px;font-weight:800;letter-spacing:-1px}
+  .lead{font-size:24px;color:var(--sub);margin:-14px 0 28px;line-height:1.55}
+
+  /* 표 */
+  table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);
+        border-radius:16px;overflow:hidden;box-shadow:0 1px 0 var(--line),0 6px 20px rgba(60,40,20,.06);font-size:22px}
+  th{background:var(--dark);color:#fff;text-align:left;font-weight:600;padding:14px 22px;font-size:20px}
+  td{padding:13px 22px;border-top:1px solid var(--line);line-height:1.45;vertical-align:top}
+  tr.hl td{background:var(--teal-soft);font-weight:700}
+  td.k{font-weight:700;white-space:nowrap}
+  code{font-family:"D2Coding","Consolas",monospace;font-size:.86em;background:#efe8de;
+       border-radius:6px;padding:1px 7px;color:#7a3e12}
+  th code{background:rgba(255,255,255,.15);color:#fff}
+  b.o{color:var(--orange)} b.t{color:var(--teal)}
+
+  .cols{display:grid;gap:40px;align-items:start}
+  .card{background:var(--card);border-radius:18px;padding:26px 30px;box-shadow:0 1px 0 var(--line),0 6px 20px rgba(60,40,20,.06)}
+  .note{font-size:22px;line-height:1.6;color:var(--ink);background:var(--card);border-left:6px solid var(--orange);
+        border-radius:10px;padding:16px 24px}
+  .note small{display:block;color:var(--sub);font-size:19px;font-weight:600;margin-bottom:4px}
+  .sub-t{font-size:22px;font-weight:700;margin:0 0 12px;color:var(--teal)}
+
+  /* 사진 */
+  .ph{border-radius:16px;overflow:hidden;box-shadow:0 10px 30px rgba(30,30,30,.18);background:#ddd;cursor:zoom-in;position:relative}
+  .ph img{display:block;width:100%;height:100%;object-fit:cover}
+  .cap{font-size:18px;color:var(--sub);margin-top:10px;text-align:center}
+  /* 대시보드 화면 여백 잘라 보기 */
+  .crop{overflow:hidden;position:relative;cursor:zoom-in;border-radius:16px;box-shadow:0 10px 30px rgba(30,30,30,.18);background:#f3efe9}
+  .crop img{position:absolute;max-width:none}
+  .crop.today{aspect-ratio:960/800}
+  .crop.today img{width:266.25%;left:-83.33%;top:-2.5%}
+  .crop.setting{aspect-ratio:960/1347}
+  .crop.setting img{width:263.85%;left:-82.3%;top:0}
+
+  /* 표지 */
+  .cover{background:radial-gradient(1200px 700px at 78% 50%,#2a5d63 0%,#173a40 55%,#10282c 100%);color:#fff;padding:0}
+  .cover .wrap{display:grid;grid-template-columns:1fr 520px;align-items:center;height:100%;padding:0 110px;gap:60px}
+  .cover .eyebrow{font-size:22px;letter-spacing:3px;color:#9fd3cc;font-weight:600}
+  .cover h1{font-size:96px;font-weight:800;letter-spacing:-2px;line-height:1.05;margin:16px 0 8px}
+  .cover h1 span{display:block;font-size:44px;font-weight:600;color:#cfe7e3;letter-spacing:0;margin-top:10px}
+  .cover .desc{font-size:28px;line-height:1.55;color:#e8f3f1;margin:30px 0 22px;max-width:780px}
+  .cover .motive{font-size:21px;line-height:1.6;color:#b9d6d2;max-width:780px}
+  .cover .team{display:flex;gap:16px;margin-top:40px;flex-wrap:wrap}
+  .chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:10px 22px;font-size:20px}
+  .chip b{color:#ffb27a;margin-right:8px}
+  .logo{width:520px;height:520px;border-radius:50%;box-shadow:0 0 0 10px rgba(255,255,255,.04),0 30px 80px rgba(0,0,0,.45)}
+  .float{animation:float 6s ease-in-out infinite}
+  @keyframes float{50%{transform:translateY(-10px)}}
+
+  /* 데이터 흐름 */
+  .flow{display:grid;gap:0;justify-items:stretch}
+  .fbox{background:var(--card);border-radius:16px;padding:16px 24px;text-align:center;box-shadow:0 1px 0 var(--line),0 6px 20px rgba(60,40,20,.06)}
+  .fbox b{display:block;font-size:26px;font-weight:800}
+  .fbox span{display:block;font-size:20px;color:var(--sub);margin-top:4px}
+  .fbox.fdb{background:var(--orange-soft);border:2px solid var(--orange)}
+  .fbox.fdb b{color:var(--orange)}
+  .fbox.prog{border-top:5px solid var(--teal)}
+  .fdown{text-align:center;font-size:30px;color:var(--teal);line-height:1;padding:8px 0;font-weight:700}
+  .fsplit{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+
+  /* 구성도 */
+  .arch{display:grid;grid-template-columns:210px 40px 1fr;row-gap:22px;align-items:center}
+  .box{background:var(--card);border-radius:14px;padding:14px 16px;font-size:19px;line-height:1.35;box-shadow:0 1px 0 var(--line),0 4px 14px rgba(60,40,20,.06)}
+  .box.prog small{display:block;font-family:"Pretendard","Malgun Gothic",sans-serif;font-weight:500;font-size:17px;color:#bfdcd8;margin-top:4px}
+  .box.prog{background:var(--dark);color:#fff;font-weight:700;text-align:left;font-family:"D2Coding",Consolas,monospace;font-size:20px}
+  .arr{height:3px;background:var(--teal);position:relative}
+  .arr::after{content:"";position:absolute;right:-2px;top:-6px;border:7.5px solid transparent;border-left:11px solid var(--teal)}
+  .db{margin-top:26px;display:flex;align-items:center;gap:18px;justify-content:center}
+  .db .cyl{background:var(--orange);color:#fff;font-weight:700;padding:14px 30px;border-radius:40px;font-size:24px;font-family:"D2Coding",Consolas,monospace;
+           box-shadow:0 6px 18px rgba(226,112,42,.35)}
+  .db span{font-size:21px;color:var(--sub)}
+
+  /* 큰 숫자 */
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .stat{background:var(--card);border-radius:16px;padding:20px 24px;box-shadow:0 1px 0 var(--line),0 6px 20px rgba(60,40,20,.06)}
+  .stat .v{font-size:58px;font-weight:800;letter-spacing:-1px;line-height:1}
+  .stat .l{font-size:19px;color:var(--sub);margin-top:8px;line-height:1.4}
+  .stat.bad .v{color:#b23b2e} .stat.good .v{color:var(--teal)}
+
+  /* 단계 */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:24px}
+  .step{background:var(--card);border-radius:14px;padding:16px 20px;font-size:20px;line-height:1.45;border-top:5px solid var(--teal)}
+  .step b{display:block;color:var(--teal);font-size:18px;margin-bottom:4px}
+
+  /* 마무리 */
+  .limits{list-style:none;display:grid;gap:18px}
+  .limits li{background:var(--card);border-radius:14px;padding:20px 26px 20px 70px;font-size:24px;line-height:1.5;position:relative;
+             box-shadow:0 1px 0 var(--line),0 6px 20px rgba(60,40,20,.06)}
+  .limits li::before{content:attr(data-n);position:absolute;left:22px;top:20px;width:32px;height:32px;border-radius:50%;
+             background:var(--orange-soft);color:var(--orange);font-weight:800;font-size:18px;display:grid;place-items:center}
+  .thanks{margin-top:44px;text-align:center;font-size:44px;font-weight:800;color:var(--teal);letter-spacing:-1px}
+  .thanks small{display:block;font-size:22px;font-weight:500;color:var(--sub);margin-top:10px;letter-spacing:0}
+
+  /* 진행 표시 */
+  #bar{position:fixed;left:0;bottom:0;height:4px;background:var(--orange);transition:width .45s ease;z-index:10}
+  #count{position:fixed;right:22px;bottom:14px;color:#9aa3ab;font-size:14px;font-family:Consolas,monospace;z-index:10}
+  #hint{position:fixed;left:22px;bottom:14px;color:#7c858d;font-size:13px;z-index:10;transition:opacity 1s}
+
+  /* 사진 크게 보기 */
+  #lb{position:fixed;inset:0;background:rgba(10,12,14,.88);display:flex;align-items:center;justify-content:center;
+      opacity:0;visibility:hidden;transition:opacity .3s;z-index:20;cursor:zoom-out}
+  #lb.on{opacity:1;visibility:visible}
+  #lb img{max-width:92vw;max-height:92vh;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.6);transform:scale(.96);transition:transform .3s}
+  #lb.on img{transform:none}
+
+  @media (prefers-reduced-motion: reduce){
+    .r,.slide{transition:none!important}.float{animation:none}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+
+<!-- 표지 -->
+<section class="slide cover">
+  <div class="wrap">
+    <div>
+      <div class="eyebrow r" style="--i:0">EMBEDDED SYSTEM PROJECT · RASPBERRY PI 4</div>
+      <h1 class="r" style="--i:1">캣츠아이<span>Cat's Eyes</span></h1>
+      <p class="desc r" style="--i:2">집을 비운 사이에도 고양이가 <b style="color:#ffb27a">밥</b>을 먹었는지, <b style="color:#ffb27a">화장실</b>을 이용했는지 궁금한 보호자를 위해 카메라와 AI로 고양이의 생활을 감지하고 기록하는 스마트 케어 시스템</p>
+      <div class="team r" style="--i:4">
+        <div class="chip"><b>박이솔</b>하드웨어 · 웹</div>
+        <div class="chip"><b>김성민</b>인식 · 기록 · 알림</div>
+        <div class="chip">라즈베리파이 4 · 모니터 없이 노트북에서 접속</div>
+      </div>
+    </div>
+    <div class="r zoom" style="--i:2"><img class="logo float" src="images/main_profile.png" alt="캣츠아이 로고"></div>
+  </div>
+</section>
+
+<!-- 1. 문제와 기능 -->
+<section class="slide">
+  <div class="head r"><span class="num">01</span><h2>문제와 기능</h2></div>
+  <table class="r" style="--i:1">
+    <thead><tr><th style="width:38%">보호자의 불편</th><th>시스템</th></tr></thead>
+    <tbody>
+      <tr><td class="k">🍚 밥을 언제 먹었는지 모름</td><td>밥그릇 구역에 <b class="t">20초 이상</b> 머물면 1회</td></tr>
+      <tr><td class="k">⏰ 밥 시간을 놓침</td><td>OLED <code>밥 시간!</code>, LED 깜빡임. 스위치로 끄기</td></tr>
+      <tr><td class="k">🧹 화장실을 언제 치울지 모름</td><td>마지막 청소 이후 횟수. 기준(기본 <b class="t">5회</b>)이면 <code>화장실 청소</code></td></tr>
+      <tr><td class="k">🔴 혼자 있는 동안 놀아 줄 수 없음</td><td>예약 시각 또는 스위치를 길게 눌러 레이저 놀이</td></tr>
+      <tr><td class="k">📊 하루 패턴을 보기 어려움</td><td>웹에 시각, 구역, 머문 시간</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- 데이터 흐름 -->
+<section class="slide">
+  <div class="head r"><span class="num">02</span><h2>데이터 흐름</h2></div>
+  <p class="lead r" style="--i:1">카메라가 본 것이 DB에 쌓이고, 기기와 웹이 같은 DB를 읽어 보여 줍니다.</p>
+  <div class="cols" style="grid-template-columns:760px 1fr;gap:56px">
+    <div class="flow">
+      <div class="fbox r" style="--i:2"><b>📷 USB 카메라</b><span>실시간 이미지 수집</span></div>
+      <div class="fdown r fade" style="--i:3">↓</div>
+      <div class="fbox prog r" style="--i:4"><b>camera_ai.py + YOLO</b><span>고양이 감지 및 방문 판정</span></div>
+      <div class="fdown r fade" style="--i:5">↓</div>
+      <div class="fbox fdb r" style="--i:6"><b>🗄 SQLite DB</b><span>방문·알림·청소·설정 데이터 저장</span></div>
+      <div class="fdown r fade" style="--i:7">↓</div>
+      <div class="fsplit r" style="--i:8">
+        <div class="fbox prog"><b>device.py</b><span>OLED · LED · 레이저</span></div>
+        <div class="fbox prog"><b>web.py</b><span>대시보드 · 설정</span></div>
+      </div>
+    </div>
+    <div style="display:grid;gap:16px;align-self:center">
+      <div class="step r" style="--i:4"><b>① 감지</b>카메라 사진 한 장에서 고양이가 구역에 있는지 판정</div>
+      <div class="step r" style="--i:6;border-top-color:var(--orange)"><b style="color:var(--orange)">② 저장</b>방문, 알림, 청소, 설정을 DB 한 곳에 기록</div>
+      <div class="step r" style="--i:8;border-top-color:var(--blue)"><b style="color:var(--blue)">③ 표시·제어</b>기기는 OLED·LED·레이저로, 웹은 대시보드와 설정 화면으로</div>
+    </div>
+  </div>
+</section>
+
+<!-- 2. 전체 구성 -->
+<section class="slide">
+  <div class="head r"><span class="num">03</span><h2>전체 구성</h2></div>
+  <p class="lead r" style="--i:1">프로그램 세 개가 따로 돌고, <code>data/cat_care.db</code> 하나만 같이 씁니다.</p>
+  <div class="cols" style="grid-template-columns:600px 1fr;gap:40px">
+    <div>
+      <div class="arch">
+        <div class="box r" style="--i:2">📷 USB 카메라</div><div class="arr r fade" style="--i:3"></div>
+        <div class="box prog r" style="--i:3">camera_ai.py<small>방문, 알림, 최근 사진</small></div>
+
+        <div class="box r" style="--i:5">🔘 스위치·OLED·LED<br>서보·레이저</div><div class="arr r fade" style="--i:6"></div>
+        <div class="box prog r" style="--i:6">device.py<small>알림 표시·끄기, 청소 기록, 레이저 놀이</small></div>
+
+        <div class="box r" style="--i:8">🌐 브라우저</div><div class="arr r fade" style="--i:9"></div>
+        <div class="box prog r" style="--i:9">web.py<small>설정, 구역, 오늘 횟수와 하루 루틴</small></div>
+      </div>
+      <div class="db r" style="--i:11;margin-top:22px"><span>세 프로그램 모두</span><div class="cyl">🗄 cat_care.db</div></div>
+      <div class="note r" style="--i:12;margin-top:24px;font-size:20px">
+        <small>측정하는 프로그램과 웹을 나눈 이유</small>
+        고양이를 찾는 일이 느려도 설정 화면은 바로 열려야 하기 때문입니다.
+      </div>
+    </div>
+    <div class="r" style="--i:5">
+      <div class="sub-t">DB 표 6개 (누가 쓰고 누가 읽나)</div>
+      <table style="font-size:17.5px;table-layout:fixed">
+        <thead><tr><th>표</th><th>쓰는 프로그램</th><th>읽는 프로그램</th></tr></thead>
+        <tbody>
+          <tr><td><code>visits</code> 방문</td><td><code>camera_ai.py</code></td><td><code>device.py</code>(OLED 횟수), <code>web.py</code>(횟수·하루 루틴)</td></tr>
+          <tr><td><code>alerts</code> 알림</td><td><code>alerts.py</code><br>(<code>camera_ai.py</code>·<code>device.py</code>가 둘 다 부름)</td><td><code>device.py</code>(OLED·LED), <code>web.py</code>(배너)</td></tr>
+          <tr><td><code>cleanings</code> 청소</td><td><code>device.py</code> (청소 알림을 끌 때)</td><td>화장실 횟수 계산</td></tr>
+          <tr><td><code>settings</code> 설정</td><td><code>web.py</code></td><td>세 프로그램 모두</td></tr>
+          <tr><td><code>zones</code> 구역</td><td><code>web.py</code></td><td><code>camera_ai.py</code> (1초마다)</td></tr>
+          <tr><td><code>play_sessions</code> 놀이</td><td><code>device.py</code></td><td>기록 확인</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- 3. 하드웨어 -->
+<section class="slide">
+  <div class="head r"><span class="num">04</span><h2>하드웨어</h2></div>
+  <div class="cols" style="grid-template-columns:640px 1fr">
+    <div class="r zoom" style="--i:1">
+      <div class="ph" style="height:480px"><img src="images/4.jpg" alt="설치한 장치"></div>
+      <div class="cap">빵판(OLED·LED·스위치), 서보 2개 + 레이저, USB 카메라</div>
+    </div>
+    <div>
+      <table class="r" style="--i:2;font-size:20px">
+        <thead><tr><th style="width:30%">부품</th><th>연결</th></tr></thead>
+        <tbody>
+          <tr><td class="k">OLED 128×64</td><td>I2C <code>0x3C</code> (SDA GPIO2, SCL GPIO3, 3.3V)</td></tr>
+          <tr><td class="k">LED</td><td>GPIO17, 알림일 때 0.5초 간격으로 깜빡임</td></tr>
+          <tr><td class="k">스위치</td><td>GPIO27, 내부 풀업. 짧게 = 알림 끄기, 1초 이상 = 놀이 시작</td></tr>
+          <tr><td class="k">좌우 서보</td><td>GPIO12</td></tr>
+          <tr><td class="k">상하 서보</td><td>GPIO13. 펄스가 낮을수록 위</td></tr>
+          <tr><td class="k">레이저</td><td>GPIO22가 HIGH일 때 켜짐</td></tr>
+          <tr><td class="k">USB 카메라</td><td>2592×1944, YUYV</td></tr>
+        </tbody>
+      </table>
+      <div class="note r" style="--i:3;margin-top:22px;font-size:19.5px">
+        <small>OLED 화면</small>
+        평소: 시각, <code>밥 n회</code>, <code>화장실 n회</code> · 알림: <code>밥 시간!</code> / <code>화장실 청소</code> + <code>눌러서 확인</code> · 놀이 중: <code>놀이 중</code> + 남은 시간.
+        청소 알림을 끄면 그 시각이 청소 기록이 되고, 화장실 횟수는 다시 0부터입니다.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. 웹 대시보드 -->
+<section class="slide">
+  <div class="head r"><span class="num">05</span><h2>웹 대시보드</h2></div>
+  <p class="lead r" style="--i:1">같은 Wi-Fi에서 브라우저로 <code>http://&lt;파이 IP&gt;:5000</code> 에 접속합니다.</p>
+  <div class="cols" style="grid-template-columns:600px 420px 1fr;gap:34px">
+    <div class="r zoom" style="--i:2">
+      <div class="crop today" data-full="images/5-1.png"><img src="images/5-1.png" alt="오늘 화면"></div>
+      <div class="cap">오늘 화면: 밥·화장실·청소까지, 하루 루틴</div>
+    </div>
+    <div class="r zoom" style="--i:3">
+      <div class="crop setting" data-full="images/5-2.png"><img src="images/5-2.png" alt="설정 화면"></div>
+      <div class="cap">설정 화면: 시간과 구역</div>
+    </div>
+    <div style="display:grid;gap:16px">
+      <div class="step r" style="--i:4"><b>오늘 /</b>안 끈 알림 배너, 밥·화장실 횟수, 청소까지 남은 횟수, 하루 루틴</div>
+      <div class="step r" style="--i:5;border-top-color:var(--orange)"><b style="color:var(--orange)">설정 /settings</b>밥 시간, 놀이 시각·분, 청소 기준, 머문 시간 기준</div>
+      <div class="step r" style="--i:6;border-top-color:var(--blue)"><b style="color:var(--blue)">구역</b>사진 위에서 드래그 → 좌표는 사진 크기 대비 0~1로 저장. <span style="color:var(--orange)">주황</span> 밥그릇, <span style="color:var(--blue)">파랑</span> 화장실</div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. 고양이를 찾는 방법 -->
+<section class="slide">
+  <div class="head r"><span class="num">06</span><h2>고양이를 찾는 방법</h2></div>
+  <div class="steps">
+    <div class="step r" style="--i:1"><b>① 사진 받기</b>사진 한 장을 받는다 (2592×1944)</div>
+    <div class="step r" style="--i:2"><b>② 구역 자르기</b>밥그릇·화장실 구역을 넉넉하게 잘라 각각 YOLO26n에 넣는다</div>
+    <div class="step r" style="--i:3"><b>③ 세 규칙 통과</b>아래 세 가지를 모두 통과하면 그 구역에 고양이가 있다</div>
+  </div>
+  <div class="cols" style="grid-template-columns:690px 1fr;gap:36px">
+    <div>
+      <div class="r zoom" style="--i:4"><div class="ph" style="height:318px"><img src="images/6.jpg" alt="구역 판정 결과" style="object-position:center top"></div></div>
+      <table class="r" style="--i:5;margin-top:20px;font-size:19.5px">
+        <thead><tr><th>규칙</th><th>이유</th></tr></thead>
+        <tbody>
+          <tr><td>점수 0.4 이상</td><td>계획서 기준</td></tr>
+          <tr><td>박스 가운데 점이 구역 안</td><td>구역 옆을 지나가는 것을 빼기 위해</td></tr>
+          <tr><td>같은 자리에 강아지 점수가 더 높지 않음</td><td>집에 강아지가 있다</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <div class="sub-t r" style="--i:6">왜 구역을 잘라서 보나 (실제 카메라 사진)</div>
+      <div class="stats r" style="--i:7">
+        <div class="stat bad"><div class="v">0/9</div><div class="l">사진 전체 그대로<br>방 전체를 640으로 줄이면 고양이가 수십 픽셀</div></div>
+        <div class="stat good"><div class="v">7/7</div><div class="l">구역만 잘라서<br>구역 안 고양이, 평균 점수 0.81</div></div>
+      </div>
+      <div class="sub-t r" style="--i:8;margin-top:26px">모델 비교 (같은 사진, 노트북)</div>
+      <table class="r" style="--i:9;font-size:20px">
+        <thead><tr><th>모델</th><th>구역 판정 정답 (6건)</th><th>구역 하나 처리</th></tr></thead>
+        <tbody>
+          <tr><td>YOLO11n</td><td>5 (강아지를 고양이로 1번)</td><td>50ms</td></tr>
+          <tr class="hl"><td>YOLO26n ✔</td><td>6</td><td>44ms</td></tr>
+          <tr><td>YOLO11s</td><td>6</td><td>110ms</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- 6. 방문을 세는 규칙 -->
+<section class="slide">
+  <div class="head r"><span class="num">07</span><h2>방문을 세는 규칙</h2></div>
+  <p class="lead r" style="--i:1">카메라는 1초에 한 장씩 봅니다. 한 장 놓쳤다고 방문이 둘로 쪼개지면 안 되고,<br>지나가기만 한 것을 밥 먹은 것으로 세도 안 됩니다.</p>
+  <table class="r" style="--i:2">
+    <thead><tr><th style="width:27%">규칙</th><th style="width:31%">값</th><th>이유</th></tr></thead>
+    <tbody>
+      <tr><td class="k">같은 방문으로 잇기 (밥그릇)</td><td>마지막으로 본 뒤 <b class="o">3초</b> 안에 다시 보이면</td><td>계획서 기준. 한두 장 놓쳐도 한 번</td></tr>
+      <tr><td class="k">같은 방문으로 잇기 (화장실)</td><td><b class="o">90초</b></td><td>윗구멍 화장실이라 안에 들어가면 안 보인다. 대변 1분 내외 기준</td></tr>
+      <tr><td class="k">횟수로 세기</td><td>머문 시간 <b class="o">20초 이상</b> (웹에서 바꿈)</td><td>지나가기만 한 것 빼기</td></tr>
+      <tr><td class="k">웹 하루 루틴</td><td><b class="o">2초 미만</b>은 목록에서 숨김 (DB에는 남김)</td><td>화면은 깔끔하게, 잘못 본 기록은 나중에 확인</td></tr>
+      <tr><td class="k">나간 시각</td><td>마지막으로 본 시각</td><td>계획서 기준</td></tr>
+    </tbody>
+  </table>
+  <div class="cols" style="grid-template-columns:1fr 1fr;gap:24px;margin-top:24px">
+    <div class="note r" style="--i:3;font-size:20px"><small>왜 속도가 중요했나</small>사진 간격이 3초를 넘으면 머무는 동안에도 방문이 쪼개집니다. 그래서 파이에서 한 장 1초 안팎이 필요했습니다.</div>
+    <div class="note r" style="--i:4;font-size:20px;border-left-color:var(--teal)"><small>기록 파일</small>모든 사진이 <code>data/ai_log_&lt;날짜&gt;.csv</code>에 남고, <code>ai_tools/analyze_log.py</code>로 속도·방문·화장실 끊김·알림을 한 번에 요약합니다.</div>
+  </div>
+</section>
+
+<!-- 7. 같은 기록이 웹과 OLED에 -->
+<section class="slide">
+  <div class="head r"><span class="num">08</span><h2>같은 기록이 웹과 OLED에</h2></div>
+  <div class="cols" style="grid-template-columns:520px 470px 1fr;gap:30px">
+    <div class="r zoom" style="--i:1">
+      <div class="ph" style="height:390px"><img src="images/8.jpg" alt="OLED 화면" style="object-position:62% 45%"></div>
+      <div class="cap">OLED: 12:27:28 · 밥 1회 · 화장실 3회</div>
+    </div>
+    <div class="r zoom" style="--i:2">
+      <div class="crop today" data-full="images/5-1.png"><img src="images/5-1.png" alt="웹 오늘 화면"></div>
+      <div class="cap">웹: 밥 1 · 화장실 3 · 청소까지 2</div>
+    </div>
+    <div>
+      <table class="r" style="--i:3;font-size:19.5px">
+        <thead><tr><th>시각</th><th>기록</th></tr></thead>
+        <tbody>
+          <tr><td>08:02</td><td>밥그릇 45초, <b class="t">밥 1회</b></td></tr>
+          <tr><td>09:18</td><td>화장실 32초, <b class="t">화장실 1회</b></td></tr>
+          <tr><td>10:05</td><td>밥그릇 12초, <span style="color:var(--sub)">지나감</span></td></tr>
+          <tr><td>10:41</td><td>화장실 40초, <b class="t">화장실 1회</b></td></tr>
+          <tr><td>11:22</td><td>화장실 25초, <b class="t">화장실 1회</b></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="note r" style="--i:4;margin-top:28px;font-size:21px">
+    20초 미만은 횟수에 넣지 않고 <code>지나감</code>으로 보이고, 2초 미만은 목록에서 빠집니다.
+    화장실 3회이고 기준이 5회라 청소까지 2회. <b class="o">OLED 숫자와 웹 위쪽 숫자가 같습니다.</b>
+  </div>
+</section>
+
+<!-- 8. 레이저와 서보 -->
+<section class="slide">
+  <div class="head r"><span class="num">09</span><h2>레이저와 서보</h2></div>
+  <table class="r" style="--i:1">
+    <thead><tr><th style="width:14%">동작</th><th>내용</th></tr></thead>
+    <tbody>
+      <tr><td class="k">▶ 시작</td><td>알림이 없을 때 스위치를 1초 이상 누르거나, 설정한 <code>play_time</code> (하루 한 번)</td></tr>
+      <tr><td class="k">↔ 움직임</td><td>레이저를 켜고 좌우 1000~2000µs, 상하 520~770µs 안에서 아무 점이나 골라 조금씩 옮김. 도착하면 0.4~1.4초 멈췄다가 다음 점</td></tr>
+      <tr><td class="k">■ 종료</td><td><code>play_minutes</code>가 지나면(<code>timeout</code>), 놀이 중 스위치를 누르면(<code>switch</code>), 알림이 뜨면(<code>alert</code>) 레이저를 끔</td></tr>
+      <tr><td class="k">📝 기록</td><td><code>play_sessions</code>에 시작 시각, 종료 시각, 종료 이유</td></tr>
+      <tr><td class="k">🛡 안전</td><td>프로그램이 끝나거나 Ctrl+C면 레이저를 끄고 서보 펄스를 끊음. 놀이 시간은 1~180분으로 제한</td></tr>
+      <tr><td class="k">🖥 화면</td><td>OLED에 <code>놀이 중</code>과 남은 시간</td></tr>
+    </tbody>
+  </table>
+  <div class="note r" style="--i:2;margin-top:26px">
+    <small>알림이 뜨면 놀이를 멈추는 이유</small>
+    밥 시간이나 청소 같은 할 일이 먼저이기 때문입니다. 레이저는 5mW 이하 모듈이고, 사람이나 고양이 눈 높이가 아니라 바닥 범위 안에서만 움직입니다.
+  </div>
+</section>
+
+<!-- 9. 한계와 향후 개선 방향 -->
+<section class="slide">
+  <div class="head r"><span class="num">10</span><h2>한계와 향후 개선 방향</h2></div>
+  <table class="r" style="--i:1;font-size:21px">
+    <thead><tr><th style="width:28%">현재 한계</th><th>향후 개선 방향</th></tr></thead>
+    <tbody>
+      <tr><td class="k">🚽 화장실 내부 감지 불가</td><td>화장실 입구에 <b class="t">ToF 거리 센서</b>를 설치하고, <b class="t">로드셀</b>로 무게 변화를 측정해 출입 및 이용 여부 판정</td></tr>
+      <tr><td class="k">🌙 야간 인식 성능 저하</td><td><b class="t">저조도 촬영 카메라</b>와 <b class="t">적외선 LED 조명</b>을 도입해 어두운 환경에서의 고양이 인식 성능 개선</td></tr>
+      <tr><td class="k">🌐 외부 접속 불가</td><td>라즈베리파이에서 Flask 웹 서버를 상시 실행하고, <b class="t">Tailscale VPN</b> 또는 <b class="t">Cloudflare Tunnel</b>을 연동하여 외부 네트워크에서도 원격 접속 지원</td></tr>
+      <tr><td class="k">📱 휴대폰 알림 미지원</td><td><b class="t">Firebase Cloud Messaging(FCM)</b>을 연동하여 밥 시간 및 화장실 청소 알림을 보호자의 스마트폰으로 실시간 전송</td></tr>
+      <tr><td class="k">🍚 구역 방문만 감지 가능</td><td>밥그릇 아래 <b class="t">로드셀</b>을 설치해 사료 무게 변화를 측정하고, 카메라 감지 결과와 결합하여 실제 식사 여부 및 섭취량 판정 기능 개선</td></tr>
+    </tbody>
+  </table>
+  <div class="thanks r" style="--i:3;margin-top:30px;font-size:40px">감사합니다 🐾<small style="font-size:20px;margin-top:6px">캣츠아이 (Cat's Eyes) · 박이솔, 김성민</small></div>
+</section>
+
+</div>
+
+<div id="bar"></div>
+<div id="count"></div>
+<div id="hint">← → 또는 스페이스로 넘기기 · F 전체 화면 · 사진 클릭하면 크게</div>
+<div id="lb"><img alt=""></div>
+
+<script>
+  const stage = document.getElementById('stage');
+  const slides = [...document.querySelectorAll('.slide')];
+  const bar = document.getElementById('bar'), count = document.getElementById('count');
+  let cur = 0;
+
+  function fit(){
+    const s = Math.min(innerWidth / 1600, innerHeight / 900);
+    stage.style.transform = `translate(-50%,-50%) scale(${s})`;
+  }
+  function go(n){
+    n = Math.max(0, Math.min(slides.length - 1, n));
+    slides[cur].classList.remove('active');
+    cur = n;
+    slides[cur].classList.add('active');
+    bar.style.width = ((cur + 1) / slides.length * 100) + '%';
+    count.textContent = cur === 0 ? '' : cur + ' / ' + (slides.length - 1);
+    history.replaceState(null, '', '#' + (cur + 1));
+  }
+
+  const lb = document.getElementById('lb'), lbImg = lb.querySelector('img');
+  document.querySelectorAll('.ph, .crop').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      lbImg.src = el.dataset.full || el.querySelector('img').src;
+      lb.classList.add('on');
+    });
+  });
+  lb.addEventListener('click', () => lb.classList.remove('on'));
+
+  addEventListener('keydown', e => {
+    if (lb.classList.contains('on')) { if (e.key === 'Escape' || e.key === ' ') lb.classList.remove('on'); return; }
+    if (['ArrowRight','PageDown',' ','Enter'].includes(e.key)) { e.preventDefault(); go(cur + 1); }
+    else if (['ArrowLeft','PageUp','Backspace'].includes(e.key)) { e.preventDefault(); go(cur - 1); }
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(slides.length - 1);
+    else if (e.key.toLowerCase() === 'f') {
+      document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    }
+  });
+  document.addEventListener('click', e => {
+    if (lb.classList.contains('on')) return;
+    e.clientX > innerWidth / 3 ? go(cur + 1) : go(cur - 1);
+  });
+
+  addEventListener('resize', fit);
+  fit();
+  const start = parseInt(location.hash.slice(1), 10);
+  slides[0].classList.add('active');
+  go(Number.isFinite(start) ? start - 1 : 0);
+  setTimeout(() => document.getElementById('hint').style.opacity = 0, 6000);
+</script>
+</body>
+</html>
