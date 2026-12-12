@@ -11,6 +11,27 @@
 | 보드 | Raspberry Pi 4 |
 | 개발 방식 | 모니터 없이 노트북에서 SSH 접속 (VS Code Remote-SSH), GitHub로 코드 공유 |
 
+작업 브랜치는 `main`입니다. 실행 파일은 저장소 루트에 두고, 시험 도구만 폴더로 나눴습니다.
+
+| 위치 | 내용 |
+|---|---|
+| 루트 | `web.py`, `device.py`, `camera_ai.py`, `db.py`, `alerts.py`, `zone_check.py`, `stay_tracker.py`, `test_camera.py` |
+| `hw_tools/` | `test_servo.py` (서보·레이저 확인) |
+| `ai_tools/` | `analyze_log.py`, `detect_test.py`, `detect_check.py`, `detect_roi.py` |
+| `doc/Hardware_Web/` | 하드웨어·웹 주차 보고서 |
+| `doc/AI_Logging/` | 인식·기록 주차 보고서 |
+| `doc/실행 안내.md` | 파이에서 세 프로그램을 켜는 방법 |
+
+`test_camera.py`는 `web.py`가 구역 사진을 찍을 때 불러서 루트에 둡니다.
+
+**2026-12-12 기준 동작**
+
+- 웹(`http://<파이 IP>:5000`)에서 밥 시간, 놀이 예약, 청소 기준, 구역을 저장하고, 오늘 횟수와 하루 루틴을 봅니다.
+- `camera_ai.py`는 2592×1944 YUYV로 받아 구역만 잘라 YOLO26n(NCNN)으로 판정합니다. 웹에서 그린 구역을 1초마다 DB에서 읽습니다.
+- `device.py`는 OLED에 시각·밥 횟수·화장실 횟수를 보여주고, 알림이 있으면 LED를 깜빡입니다. 스위치를 짧게 누르면 알림을 끕니다. 청소 알림이면 청소 시각을 남깁니다.
+- 길게 누르면 OLED에 `레이저 대기`가 2초 나옵니다. 예약 시각에 레이저가 바닥을 움직이는 코드는 `HW_branch`의 `device.py`에 있고, 이 `main`에는 아직 없습니다.
+- 서보·레이저 단품 확인은 `python3 hw_tools/test_servo.py` 입니다.
+
 ---
 
 ## 🎯 2. 기획 배경과 해결할 문제
@@ -95,10 +116,11 @@
 | 대기 중 | 길게 누름 (1초 이상) | 레이저 놀이 시작 |
 
 - 알림이 떠 있으면 '알림 끄기'를 가장 먼저 처리합니다.
-- **구현:**
-  - 스위치: gpiozero `Button(17, hold_time=1)`. 6주차와 같은 내부 풀업 방식이고, `when_held`와 `when_released`로 짧게/길게를 구분합니다.
-  - LED: gpiozero `LED(27)`의 `blink(0.5, 0.5)`로 깜빡입니다.
-  - OLED: `adafruit-circuitpython-ssd1306` + `pillow` (7주차 라이브러리). 한글은 `fonts-nanum` 글꼴을 Pillow로 그려서 표시합니다.
+- **구현** (`device.py`, 빵판에 꽂은 핀):
+  - 스위치: gpiozero `Button(27, hold_time=1)`. 내부 풀업이고, `when_held`와 `when_released`로 짧게/길게를 구분합니다.
+  - LED: gpiozero `LED(17)`의 `blink(0.5, 0.5)`로 깜빡입니다.
+  - OLED: `smbus`로 SSD1306 128×64에 직접 그립니다. 한글은 `fonts-nanum`을 Pillow로 그립니다.
+  - 서보·레이저: `lgpio`. 좌우 GPIO12, 상하 GPIO13, 레이저 GPIO22. `gpiozero`의 Servo는 이 파이에서 펄스 폭을 정수 퍼센트로 잘라 1.5ms가 1.4ms가 됩니다.
 
 #### 🔴 1. 레이저 놀이
 
@@ -213,7 +235,7 @@ USB 카메라  ───────▶  ① 카메라·AI 프로그램  ──�
 | 서보 모터 | DFRobot SER0006 (9g, 1.6kg·cm) | 2 | 좌우·상하 회전 | 보유 (2개인지 확인) |
 | 팬틸트 브라켓 | SG90용 (서보 미포함) | 1 | 서보 2개와 레이저 고정 | 추가 확보 |
 | 레이저 모듈 | KY-008 (650nm, 5V, 5mW 이하) | 1 | 바닥에 점 표시 | 추가 확보 |
-| 트랜지스터 + 저항 | 2N2222A + 1kΩ | 1세트 | 레이저 켜고 끄기 | 추가 확보 |
+| 트랜지스터 + 저항 | 2N2222A + 1kΩ | — | 계획에 있었으나, 만든 회로는 GPIO22에 직접 연결 | 사용 안 함 |
 | 서보 전원 | 5V 2A 어댑터 + DC 잭 단자대 (5.5×2.1mm) | 1 | 서보 전원 분리 | 추가 확보 |
 | 커패시터 (선택) | 전해 470~1000µF 16V | 1 | 서보 전원 안정 | 추가 확보 |
 | USB 카메라 | Logitech C270 또는 C920 (UVC) | 1 | 고양이 촬영 | 추가 확보 |
@@ -228,30 +250,25 @@ USB 카메라  ───────▶  ① 카메라·AI 프로그램  ──�
 | OLED VCC / GND | 3.3V / GND | 1 / 9 | |
 | OLED SDA | GPIO2 | 3 | I2C 주소 0x3C |
 | OLED SCL | GPIO3 | 5 | |
-| 스위치 | GPIO17 | 11 | 반대쪽은 GND, 내부 풀업 (6주차와 같음) |
-| LED | GPIO27 | 13 | 330Ω 직렬. 6주차에 쓴 GPIO18은 서보용이라 옮김 |
-| 좌우(팬) 서보 신호 | GPIO18 | 12 | 하드웨어 PWM0 |
-| 상하(틸트) 서보 신호 | GPIO19 | 35 | 하드웨어 PWM1 |
-| 레이저 | GPIO23 | 16 | 1kΩ → 2N2222A 베이스 |
-| 서보 +5V | 외부 5V 2A | — | 파이 5V 핀에 연결하지 않음 |
-| 서보·외부 전원 GND | GND | 6 등 | **파이 GND와 반드시 공통** |
+| LED | GPIO17 | 11 | 330Ω 직렬 |
+| 스위치 | GPIO27 | 13 | 반대쪽은 GND, 내부 풀업 |
+| 좌우(팬) 서보 신호 | GPIO12 | 32 | `lgpio` 펄스. 1000~2000µs |
+| 상하(틸트) 서보 신호 | GPIO13 | 33 | 펄스가 낮을수록 위. 가운데 700, 아래 1100, 위 600µs |
+| 레이저 S | GPIO22 | 15 | HIGH일 때 켜짐. 신호선 저항은 빼 둠 |
+| 레이저 전원 | 5V / GND | 2 / 6 | 가운데 핀은 5V, − 핀은 GND |
+| 서보 전원 | 빨간선 + / 갈색선 GND | — | GND는 파이 GND와 공통. 신호선은 주황 |
 | USB 카메라 | USB 포트 | — | |
 
-**전원과 레이저 연결**
+**레이저 연결**
 
 ```text
-5V 2A 어댑터 → DC 잭 단자대 (+) ──→ 서보 2개 빨간 선
-                            (−) ──→ 서보 2개 갈색 선 ──→ 파이 GND (공통)
-                   (+)와 (−) 사이: 470~1000µF 커패시터 (선택, 극성 주의)
-
-파이 5V(핀 2) ──→ 레이저 (+)
-레이저 (−) ──→ 2N2222A 컬렉터,  이미터 ──→ GND
-GPIO23 ──[1kΩ]──→ 2N2222A 베이스
+파이 5V(물리 2) ──→ 레이저 가운데 핀
+레이저 − 핀 ──→ GND(물리 6)
+GPIO22(물리 15) ──→ 레이저 S
 ```
 
-- 서보를 파이 5V에 바로 연결하면 움직일 때 전압이 떨어져 파이가 재부팅될 수 있습니다. 그래서 서보 전원은 따로 씁니다.
-- 레이저 모듈은 제품마다 핀 배치가 달라서 받은 뒤 확인합니다.
-- `dtoverlay=pwm-2chan`을 켜면 3.5mm 아날로그 오디오는 쓸 수 없습니다. 이 프로젝트에서는 오디오를 쓰지 않습니다.
+- 신호선에 1kΩ을 넣으면 빛이 약해서, 만든 회로에서는 저항 없이 S를 GPIO22에 직접 연결했습니다.
+- 서보 신호는 `hw_tools/test_servo.py`와 `HW_branch`의 놀이 코드가 `lgpio.tx_servo`로 마이크로초를 그대로 보냅니다.
 
 ### 5-4. 설치 배치
 
@@ -267,9 +284,9 @@ GPIO23 ──[1kΩ]──→ 2N2222A 베이스
 |---|---|
 | 접속 | 노트북 → SSH, VS Code Remote-SSH |
 | 실행 | `tmux` 안에서 실행 (SSH가 끊겨도 유지). 완성 뒤에는 부팅 때 자동 실행되게 등록 |
-| 가상환경 | `python3 -m venv .venv` |
-| 파이 설정 | I2C 켜기, `config.txt`에 `dtoverlay=pwm-2chan` 추가 후 재부팅 |
-| 라이브러리 | `gpiozero`, `rpi-hardware-pwm`, `adafruit-circuitpython-ssd1306`, `pillow`, `opencv-python`, `ultralytics`(NCNN 변환), `flask`, `sqlite3`(기본 포함) |
+| 가상환경 | `python3 -m venv --system-site-packages .venv` (`gpiozero`, `smbus`를 apt에서 씀) |
+| 파이 설정 | I2C 켜기. torch는 CPU용을 먼저 설치 |
+| 라이브러리 | `gpiozero`, `smbus`, `lgpio`, `pillow`, `fonts-nanum`, `opencv-python`, `ultralytics` + `ncnn`, `flask`, `ffmpeg`, `sqlite3`(기본 포함) |
 | 코드 공유 | GitHub 저장소 하나에 두 사람이 커밋 |
 
 ---
